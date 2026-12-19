@@ -1,0 +1,21 @@
+
+# <type>(<scope>): <summary>   ≤72 chars, imperative, no period
+# types: feat fix test docs refactor perf build chore wip revert
+# scope: phase-NN | core providers cli server web launcher deps docs git
+#
+# Why: <problem or goal>
+#
+# Changes:
+# - <logical change>
+#
+# Verified:
+# - <command> -> <observed result> (live/mock stated)
+#
+# Not verified / limitations:
+# - <skipped, blocked, known-broken>
+#
+# Phase: NN | n/a
+# Gate: passed | failed | blocked | n/a   (required for phase-NN scope and wip)
+# Evidence: docs/verification.md
+#
+# Full rules: docs/version-control.md#commit-convention-single-authority

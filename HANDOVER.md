@@ -40,7 +40,7 @@ runs/               saved run records (ignored)
 
 ## Commands
 - Setup and run: `START-LAB.bat` (double-click), or `npm ci`, then `npm run build`, then `npm start` (http://127.0.0.1:5317/).
-- Smoke test: `npm test` (46 tests), then `npx blackwall provider-test`, then `npx blackwall compare --seed 42 --defenders none,playbook,adaptive,model`.
+- Smoke test: `npm test` (49 tests), then `npx blackwall provider-test`, then `npx blackwall compare --seed 42 --defenders none,playbook,adaptive,model`.
 - Without Basalt: `npx blackwall compare --seed 42 --defenders none,playbook,adaptive`, and `npx blackwall run --seed 42 --defender model --mock-provider` (labelled MOCK).
 - Replay: `npx blackwall replay runs/<file>.json`.
 - Shutdown: Ctrl+C in the server window, answering N to "Terminate batch job".
@@ -65,6 +65,7 @@ runs/               saved run records (ignored)
 ## Version control
 - There is a local Git repository on `main` with no remote. Every phase or prompt session ends with a verified commit (pre-authorized), after all stale docs are updated. Never push or run destructive operations. The workflow is in docs/version-control.md.
 - Commit only verified milestones, then tag passed gates `phase-NN-verified`.
+- Commit naming and message format are defined in docs/version-control.md under "Commit convention" (the single authority), enforced by `.githooks/commit-msg` with the template `.gitmessage`. Activate them with `npm run git:setup` (repo-local config). The test count is now 49 (4 files, including `tools/test`).
 - Check `git log --oneline --decorate` for the current checkpoints.
 
 ## Next exact task

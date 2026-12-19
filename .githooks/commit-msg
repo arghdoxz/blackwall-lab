@@ -1,0 +1,3 @@
+#!/bin/sh
+# Validates commit messages against docs/version-control.md (Commit convention).
+exec node "$(dirname "$0")/commit-msg.mjs" "$1"

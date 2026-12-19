@@ -14,7 +14,8 @@
     "build": "npm run build:web && npm run typecheck",
     "start": "tsx apps/server/src/index.ts",
     "dev": "tsx apps/server/src/index.ts",
-    "blackwall": "tsx apps/cli/src/index.ts"
+    "blackwall": "tsx apps/cli/src/index.ts",
+    "git:setup": "git config --local commit.template .gitmessage && git config --local core.hooksPath .githooks"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
