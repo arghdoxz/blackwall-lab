@@ -83,6 +83,14 @@ Run records are saved under `runs/`, which git ignores.
 - `npm run typecheck`
 - `npm run build`: builds the web UI and typechecks.
 - `npm.cmd run test:e2e`: runs the Phase 05 gate against the production build in installed Chrome or Edge. Build first. Set `BLACKWALL_TEST_BROWSER` to an executable path if the browser is installed somewhere other than the standard Windows locations. Screenshots and the test download go to `exports/phase05-browser/`.
+- `npm.cmd run test:cinematic`: runs the Phase 06 browser gate and captures screenshots and render metrics in `exports/phase06-browser/`. For an explicitly software-rendered run set `$env:BLACKWALL_TEST_SOFTWARE='1'` in PowerShell. Add `$env:BLACKWALL_RECORD_DEMO='1'` with FFmpeg on PATH to record the browser replay.
+
+## Cinematic walkthrough
+
+1. Run `START-LAB.bat`. A fresh browser opens **3D terrarium** in **Spectator** layout at tick 0. Choose **Setup**, select **Adaptive rules**, and start a new First Contact seed 42 run to demonstrate the complete response sequence.
+2. Step through tick 5, then choose **Begin incident** and **Resume**. Use **Observer view** to see the synthetic entities. Switch back to **Defender view** to see only observable evidence and outcomes. In the adaptive run, tick 11 shows failed containment, tick 14 shows verified adaptation, and tick 16 shows recorded restoration.
+3. Drag to orbit, scroll to zoom, and use the arrow keys while the scene is focused to pan. Pick a building or use **Inspect asset**, then choose **Focus asset**, **Follow guardian**, or **Overview**. **Graphics** holds quality, frame cap, motion preference, and optional event framing. Manual input interrupts camera assistance. The global dome is decorative. Rings and segmented local fields indicate simulated controls.
+4. Switch to **2D map** to inspect the same asset and tick. Use the replay controls to revisit an outcome or branch from it. **Run to end** in turn mode suspends the 3D scene while the server advances the run. If hardware graphics fail, the 2D map takes over at the same tick and offers **Retry 3D**.
 
 ## UI walkthrough
 1. First Contact seed 42 starts paused at tick 0 with the playbook defender. Press **Step** five times to see completed work, then **Begin incident** and **Resume**. **Setup** changes the organization, roles, provider mode and clock for a new run.

@@ -57,6 +57,7 @@ export interface Snapshot {
   work: { completed: number; blocked: number; dropped: number };
   budgetRemaining: number;
   traffic: Record<string, number>;
+  adaptationVerified: boolean;
   /** Observer-only: state hash after this tick completed. Never present in defender snapshots. */
   stateHash?: string;
   opposition?: OppositionSummary;
@@ -71,20 +72,22 @@ export class RunError extends Error {
 /** Per-tick snapshots from a run's current state (defender = projection; observer = spectator ground truth). */
 export function takeSnapshots(run: Run): { def: Snapshot; obs: Snapshot } {
   const p = run.projection();
+  const s = run.spectatorView();
+  // The same aggregate result is already available in both live console views.
+  const adaptationVerified = s.metrics.adaptation;
   const departments = new Map(run.engine.org.assets.map((asset) => [asset.id, asset.deptId]));
   const staffOnShift = run.engine.org.staff.filter((member) => onShiftAt(member.shift, p.tick)).map((member) => member.id);
   const assetSnapshot = ({ id, label, kind, integrity, availability, restricted, quarantined, suspended }: typeof p.inventory[number]) => ({
     id, label, kind, integrity, availability, restricted, quarantined, suspended, deptId: departments.get(id)!,
   });
   const def: Snapshot = {
-    tick: p.tick,
+    tick: p.tick, adaptationVerified,
     assets: p.inventory.map(assetSnapshot), graph: run.engine.graph('defender'), staffOnShift,
     work: { ...p.work }, budgetRemaining: p.budget.remaining, traffic: { ...p.traffic },
   };
-  const s = run.spectatorView();
   const h = run.hashAt(s.tick);
   const obs: Snapshot = {
-    tick: s.tick,
+    tick: s.tick, adaptationVerified,
     assets: s.assets.map(assetSnapshot), graph: run.engine.graph('observer'), staffOnShift,
     work: { completed: s.metrics.jobs.completed, blocked: s.metrics.jobs.blocked, dropped: s.metrics.jobs.dropped }, budgetRemaining: p.budget.remaining,
     traffic: { ...s.traffic }, ...(h ? { stateHash: h } : {}), ...(s.hidden.opposition ? { opposition: s.hidden.opposition } : {}),
@@ -355,6 +358,7 @@ export class ManagedRun {
         canHint: !['none', 'playbook', 'adaptive'].includes(this.defender), pendingHint: this.run.pendingHint,
       } } : {}),
       decisionInFlight: this.run.inferenceStartedAt !== null,
+      defenderDecisionInFlight: this.run.defenderDecisionInFlight,
       decisionElapsedMs: this.run.inferenceStartedAt === null ? 0 : Date.now() - this.run.inferenceStartedAt,
       lastLatencyMs: last ? last.latencyMs : null,
       canRetry: this.run.canRetry,

@@ -99,6 +99,8 @@ try {
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
   await browser.send('Page.navigate', { url: server.url });
   await settled(0);
+  await button('2D map');
+  await button('Operator');
   await select(node('.top nav select'), 'dark');
   const parent = await runId();
   assert.equal(await browser.evaluate(`${fileService}?.dataset.status`), 'ok');

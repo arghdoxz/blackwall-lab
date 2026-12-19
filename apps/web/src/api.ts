@@ -46,6 +46,7 @@ export interface Snapshot {
   work: { completed: number; blocked: number; dropped: number };
   budgetRemaining: number;
   traffic?: Record<string, number>;
+  adaptationVerified?: boolean;
   stateHash?: string;
   opposition?: OppositionSummary;
 }
@@ -74,6 +75,7 @@ export interface RunView {
   id: string; seed: number; view: View; status: 'ready' | 'running' | 'complete' | 'stopped'; tick: number; episodeLength: number;
   incidentStarted: boolean; defenderKind: DefenderKind; source: 'rules' | 'live' | 'mock' | 'imported'; provenance: 'local' | 'imported'; origin: string; originLabel: string;
   activity: 'idle' | 'step' | 'run' | 'retry' | 'play'; decisionInFlight: boolean; decisionElapsedMs: number; lastLatencyMs: number | null; canRetry: boolean;
+  defenderDecisionInFlight?: boolean;
   clock: ClockSettings; pausePending: boolean; inferenceUnavailable: boolean; assisted: boolean;
   operator?: {
     envelope: Envelope; actions: ActionType[]; targets: Record<ActionType, string[]>; evidence: Evidence[];

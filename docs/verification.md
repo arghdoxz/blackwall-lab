@@ -229,3 +229,30 @@ Windows, Node 26.15.1, npm 11.21.3, Chrome 159.0.8154.110. The browser gate used
 - **Regression checks.** `npm.cmd run blackwall -- compare --seed 42 --defenders none,playbook,adaptive` retained 28/25/68 completed jobs and all three state hashes. `npm.cmd run blackwall -- episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive` retained all five outcomes. The seed 41 `--trace runs/phase04-fixed.json` comparison retained 67/69 completed jobs with 329/327 numerical harm. `npm.cmd run blackwall -- replay packages/core/test/fixtures/fc-v1-adaptive-seed42.json` and `npm.cmd run blackwall -- replay runs/phase04-mock.json` matched their expected digests. `npm.cmd run blackwall -- fixture` passed 14 isolation checks and six routines.
 - **Limits.** The browser evidence uses Chrome. Edge and live Basalt were not verified in this phase. Earlier live results remain in the Phase 04 section. Frozen runs can be inspected in the browser. Import and persistent save still require a record that can be replayed through its final state, so emergency-stopped records are rejected by those paths.
 - **Design references.** The map uses application data, original styling, local Canvas edges and DOM controls. The interface borrows readability and hierarchy principles from the references, with no third-party runtime artwork or dependencies. [Grafana topology screenshot](https://grafana.com/media/docs/grafana/panels-visualizations/screenshot-node-graph-v11.3.png) · [Linear UI design](https://linear.app/now/how-we-redesigned-the-linear-ui) · [Hacknet screenshots](https://store.steampowered.com/app/365450/Hacknet/) · [Microsoft HAX explanation guidance](https://www.microsoft.com/en-us/haxtoolkit/guideline/make-clear-why-the-system-did-what-it-did/)
+
+## Phase 06 — Cinematic 3D (2026-12-20)
+
+Windows 11, Node 26.15.1, Chrome 159, with the production Vite bundle and an isolated database. Chrome identified its actual WebGL adapter as ANGLE/D3D11 on Intel UHD Graphics. The laptop also reported an RTX 4050 Laptop GPU with 6141 MiB of dedicated memory.
+
+- **Core and launcher.** `npm.cmd test` passed 172 tests across 15 files. `npm.cmd run build` passed production bundling and both type checks. The WebGL chunk is lazy at about 601 kB minified and 154 kB gzip. Vite reported its chunk-size warning for that chunk. `START-LAB.bat --no-open` on a free loopback port returned HTTP 200 for the document, app bundle and Three.js MIT notice.
+- **Phase 05 regression.** `npm.cmd run test:e2e` passed the shared 2D console gate, including pause and real-time deadlines under delayed mock inference, generated 200-asset drill-down, and offline replay of the assisted branch (`b2f826fe3476…`). The First Contact none/playbook/adaptive comparison retained 28/25/68 completed jobs and the previous hashes. All five unattended Adaptive Duel episodes finished. The legacy v1 replay matched and the isolated fixture passed 14 probes and six routines.
+- **Phase 06 browser gate.** `npm.cmd run test:cinematic` passed bidirectional 2D/3D asset selection, pointer picking, scoped Observer/Defender rendering, replay and shared inspection, assisted branching and exact export replay. First Contact adaptive rules showed unsuccessful verification at 11, verified adaptation at 14 and restoration at 16. The 3.2-second mock left controls and frames responsive. Chrome verified pause, simulated outage and retry, frame suspension in the unattended fast path and offscreen, reduced motion, context loss and retry, and interactive 2D fallback with WebGL creation blocked. The generated scenes included 50, 200 and 1,000 assets.
+- **Visual evidence.** Inspected the dark spectator overview and asset close-up, localized incident cues, failed containment, adaptation, recovery, and the light Operator view at 1366×768 and 1920×1080. Artifacts are in `exports/phase06-browser/`. The optional recording captures the actual browser replay. See [visual decisions and references](phase06-visuals.md).
+- **Live inference and platform limits.** A read-only request to the documented Basalt loopback model-list endpoint was refused. Delayed mock results verify UI behavior only. Concurrent live inference, RTX 4050 per-process render memory, and Edge were unverified. No Basalt configuration or provider settings were changed.
+
+### Phase 06 render measurements
+
+Final gate at 1366×768, scale factor 1, generated organizations after two ticks of normal work. Each 3D sample captured 68–70 frame intervals. Heap values are one CDP observation per scene and include the console. They vary with garbage collection. CPU submission excludes work scheduled on the GPU.
+
+| Assets | View or preset | Frame p50 / p95 (ms) | CPU submit p95 (ms) | JS heap (MiB) | Draw calls |
+|---:|---|---:|---:|---:|---:|
+| 50 | 2D | — | — | 15.0 | — |
+| 50 | Minimal | 33.3 / 33.5 | 0.9 | 13.5 | 30 |
+| 50 | Balanced | 16.8 / 33.5 | 1.3 | 16.1 | 32 |
+| 50 | Cinematic | 16.7 / 16.8 | 1.2 | 13.0 | 33 |
+| 200 | 2D | — | — | 15.3 | — |
+| 200 | Minimal | 33.3 / 47.4 | 0.7 | 24.4 | 30 |
+| 200 | Balanced | 16.7 / 33.5 | 0.5 | 23.1 | 32 |
+| 200 | Cinematic | 16.7 / 16.8 | 0.7 | 21.9 | 33 |
+
+The Intel adapter's dedicated browser memory was unavailable. The separate RTX device-wide readings are retained in `render-metrics.json` for context. The recording `first-contact-replay.mp4` is a 25-second, 1366×768 capture of the adaptive run replay. FFprobe verified the video duration.

@@ -103,6 +103,7 @@ export class Run {
   private decisions: DecisionRecord[] = [];
   private inflight: AbortController | null = null;
   private requestStartedAt: number | null = null;
+  private defenderRequest = false;
   private busy = false;
   private defenderKind: string;
   private retryable: { revision: number } | null = null;
@@ -140,6 +141,7 @@ export class Run {
     return this.busy;
   }
   get inferenceStartedAt(): number | null { return this.status === 'stopped' ? null : this.requestStartedAt; }
+  get defenderDecisionInFlight(): boolean { return this.defenderRequest && this.inferenceStartedAt !== null; }
   /** True when a missed decision at the current revision can be re-requested. */
   get canRetry(): boolean {
     return !this.busy && !!this._decider && this.status !== 'stopped' && !!this.retryable && this.retryable.revision === this.engine.revision;
@@ -390,6 +392,7 @@ export class Run {
     const ac = new AbortController();
     this.inflight = ac;
     this.requestStartedAt = decider.source === 'rules' || decider.source === 'replay' ? null : Date.now();
+    this.defenderRequest = this.requestStartedAt !== null;
     const aborted = new Promise<'aborted'>((res) => ac.signal.addEventListener('abort', () => res('aborted'), { once: true }));
     const started = performance.now();
     const unavailable = model && this.inferenceUnavailable;
@@ -403,6 +406,7 @@ export class Run {
     const first = await Promise.race([pending, aborted]);
     this.inflight = null;
     this.requestStartedAt = null;
+    this.defenderRequest = false;
     const base = { tick: env.tick, revision: env.revision, origin: first === 'aborted' ? decider.origin : first.origin ?? decider.origin };
     if ((this.status as RunStatus) === 'stopped') {
       this.engine.logCancelled(decider.origin, 'stopped');

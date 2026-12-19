@@ -7,6 +7,7 @@
     "apps/*/test",
     "tools/browser-driver.ts",
     "tools/phase05-browser.ts",
+    "tools/phase06-browser.ts",
     "vitest.config.ts"
   ],
   "exclude": [

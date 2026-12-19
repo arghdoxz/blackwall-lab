@@ -1,6 +1,6 @@
 # Current project state
 
-**Phase 05 passed in Chrome. Phase 06, Cinematic 3D, is next.** See `docs/verification.md` for the browser gate, mock inference, and earlier live provider evidence.
+**Phase 06 passed its Windows Chrome gate. Phase 07, Research Bench, is next.** See `docs/verification.md` for the 2D and 3D gates, rendering measurements, and live inference limitation.
 
 | Phase | Status |
 |---|---|
@@ -9,7 +9,8 @@
 | 03 Autonomous simulated opposition | Done. Five unattended episodes finished with measurable outcomes. |
 | 04 Defender and provider harness | Done. Role traces, results and replay verified with fake providers and bounded live Basalt calls. |
 | 05 Interactive operations console | Done. Browser automation verified navigation, incident graph changes, pause, assistance, branching, export and exact replay. |
-| 06–08 | Pending. |
+| 06 Cinematic 3D | Done. Shared 2D/3D selection and replay, scoped animated terrarium, fallback and graphics controls verified in Chrome. |
+| 07–08 | Pending. |
 
 ## Environment change (Phase 02)
 - **Node:** upgraded with the user's authorisation from 24.12.0 to **26.15.1** (`winget install OpenJS.NodeJS.LTS`), with npm 11.21.3. This was needed for `--permission` network denial (`--allow-net`) in the isolation fixture.
@@ -37,6 +38,7 @@ apps/server
 apps/cli            blackwall run|compare|episodes|trace|replay|provider-test|org|fixture
 apps/web            React operations console, Canvas dependency edges with keyboard-selectable asset nodes,
                     event and tick inspection, operator and spectator layouts, evidence chat and after-action report
+  cinematic/        lazy Three.js scene, authorized snapshot projection, procedural districts, guardian and graphics controls
 tools/bench-org.ts  size/time/prompt benchmark
 ```
 
@@ -45,7 +47,8 @@ tools/bench-org.ts  size/time/prompt benchmark
 - Versions are engine 0.3.0, rules/3 and prompt/3. Opposition is optional in `config.opposition` and the record's observer summary. The default First Contact path retains the existing state hashes and prompt format.
 - The incident binding (carrier, decoy and targets) is chosen by the generator's RNG. It is hidden from the defender projection, the prompt and the defender API view, and only the observer sees it.
 - Snapshots: the view returns the latest one plus `snapshotTicks`. Older ones come from `GET /api/runs/:id/snapshot?tick=N&view=defender|observer`.
-- Phase 05 snapshots add department membership, historical graph status, on-shift staff, and an observer-only opposition ledger. The app owns the inspected tick and asset ID. Use that state for Phase 06 view switches. Follow the selected snapshot independently of the live tick.
+- Phase 05 snapshots add department membership, historical graph status, on-shift staff, and an observer-only opposition ledger. The app owns the inspected tick and asset ID. Both views follow the selected snapshot independently of the live tick.
+- Phase 06 adds per-tick `adaptationVerified` to the console snapshot and `defenderDecisionInFlight` to the current console view. The latter excludes opposition-only requests. These are display telemetry. The renderer uses the selected scoped snapshot and timeline, with the same app-owned selection and tick as 2D. Run records and provider prompts retain their existing contracts.
 - The record schema stays `blackwall.run/2` with optional clock configuration, simulated outage metadata and typed `operatorEntries`. Those entries replay at the settled tick after defender attempts and use the same simulator action budget. Browser `play` and `pause` are server-owned. Turn mode waits for inference and real time bounds each slot. The CLI and legacy fast run-to-end path remain available.
 - Phase 04 extends `blackwall.run/2` with optional `config.harness`, role audit entries, and deterministic `oppositionDecisions`. The harness and role prompt are `harness/1` and `roles/1`. Earlier records still replay. Use `GET /api/runs/:id/roles?tick=N&view=defender|observer` to load per-tick role audits and verification results without enlarging polling responses.
 - `packages/core/src/harness.ts` owns visibility and role contracts. `packages/providers/src/harness.ts` routes roles and `transport.ts` owns the scheduling and wire limits. The server shares one inference slot across legacy and new routes. Browser **Run to end** pauses at a missed harness decision. CLI runs continue with explicit misses.
@@ -66,6 +69,7 @@ tools/bench-org.ts  size/time/prompt benchmark
 ## Commands
 - **Setup and start:** `START-LAB.bat`. Without it, run `npm ci`, then `npm run build`, then `npm start` (http://127.0.0.1:5317/).
 - **Tests:** `npm.cmd test`, `npm.cmd run build`, then `npm.cmd run test:e2e`. The browser suite uses a disposable Chrome or Edge profile and needs no Basalt. Screenshots and the downloaded test record are under `exports/phase05-browser/`.
+- **Cinematic gate:** `npm.cmd run test:cinematic`. Screenshots, the optional recording, and render metrics go to `exports/phase06-browser/`. `RUNBOOK.md` has the First Contact walkthrough and recording switch.
 - **Org:** `npx blackwall org --seed 7 --size 50 --template finance`.
 - **Run:**
   - `npx blackwall run --seed 42 --defender adaptive --org generated --org-seed 3 --size 50 --template finance`
@@ -91,6 +95,7 @@ tools/bench-org.ts  size/time/prompt benchmark
 - **Org size:** at 1000 assets the view is about 829 KB, and a 40-tick run takes about 0.2–0.3 s. ORG_MAX_SIZE is 1000.
 - **Historical record:** `runs/gen50.json` has a pre-existing organization hash mismatch. The other three records present at recovery replayed.
 - **Browser automation:** The command sandbox prevented Chrome’s GPU process from starting on this Windows host. Running the gate with Chrome’s usual renderer sandbox through approved command escalation worked. Chrome 159 was used. Edge remains a supported fallback path in the runner.
+- **Phase 06 graphics and inference:** Chrome chose Intel UHD/D3D11. Render metrics cover 50 and 200 assets. A 1,000-asset scene was rendered and navigated. RTX-specific rendering memory and concurrent live inference remain unverified. The Basalt model-list request was refused on loopback.
 - **Launcher:**
   - Pressing Ctrl+C in the .bat triggers cmd's "Terminate batch job" prompt.
   - START-LAB auto-open was exercised (the server ran with `BLACKWALL_OPEN=1` and served the UI), but the default-browser window itself was not observed by automation.
@@ -100,12 +105,13 @@ tools/bench-org.ts  size/time/prompt benchmark
 - The commit convention is in docs/version-control.md. Run `npm run git:setup` once per clone.
 
 ## Next exact task
-Start Phase 06 in a fresh Plan Mode session with `prompts/06.txt` and `brief/PHASES.md` §06. Read `brief/VISUAL-DESIGN.md` if present. Inventory the Phase 05 workspace state and map boundaries, then design the lazy 3D view to consume the same tick, asset selection, visibility and event history. Keep the 2D console available for WebGL fallback. Keep these checks green:
+Start Phase 07 with `prompts/07.txt` and `brief/PHASES.md` §07. Inventory current scoring and CLI comparisons before designing repeatable paired seed sweeps and the resumable, headless experiment queue. Keep these checks green:
 - The First Contact compare: 28/25/68 completed for none/playbook/adaptive at seed 42.
 - The legacy v1 fixture replays.
 - The Phase 03 unattended episodes, fixed traces and observer visibility checks.
 - The Phase 04 role inspector HTTP workflow, frozen lessons, provider limits and exact mixed-role replay.
 - `npx blackwall fixture`.
 - `npm.cmd run test:e2e` with the seed 42 assisted branch and offline replay, slow mock inference, and 200-asset map drill-down.
+- `npm.cmd run test:cinematic` with snapshot fidelity, 3D navigation, visibility, replay and WebGL fallback.
 
-No approvals are pending. Provider API tests used fakes, with live traffic limited to local Basalt.
+No approvals are pending. Phase 06 provider coverage used a delayed mock. Earlier live evidence remains in `docs/verification.md`.

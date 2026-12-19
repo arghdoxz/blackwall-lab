@@ -45,7 +45,7 @@ function getTargets(url: string): Promise<{ type: string; webSocketDebuggerUrl?:
   });
 }
 
-export async function launchBrowser(workDir: string): Promise<BrowserDriver> {
+export async function launchBrowser(workDir: string, graphics: 'disabled' | 'hardware' | 'software' = 'disabled'): Promise<BrowserDriver> {
   const executable = await findBrowser();
   const temporaryRoot = await realpath(tmpdir());
   const profile = await mkdtemp(join(temporaryRoot, 'blackwall-cdp-'));
@@ -77,7 +77,9 @@ export async function launchBrowser(workDir: string): Promise<BrowserDriver> {
     await rm(actualProfile, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
   };
   try {
-    child = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { cwd: workDir, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    const graphicsArgs = graphics === 'disabled' ? ['--disable-gpu'] : graphics === 'software'
+      ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+    child = spawn(executable, ['--headless=new', ...graphicsArgs, '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { cwd: workDir, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     child.stderr?.on('data', (chunk: Buffer) => { browserError = (browserError + chunk.toString()).slice(-2500); });
     child.on('error', (error) => { browserError = error.message; });
     const started = Date.now();

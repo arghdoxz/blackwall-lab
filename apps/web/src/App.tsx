@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityFeed, OrgPanel, OrgPicker, type OrgPick } from './Org';
 import { OppositionPanel, OppositionPicker } from './Opposition';
 import { FixturePanel, SavesPanel } from './Saves';
@@ -20,6 +20,16 @@ const DEFENDERS: { value: DefenderKind; label: string }[] = [
 ];
 const DECISION_TYPES = new Set(['decision_accepted', 'decision_rejected', 'missed_decision', 'decision_cancelled', 'verification_passed', 'verification_failed', 'restore_completed', 'restore_failed', 'incident_begun', 'operator_hint', 'run_frozen']);
 const SPEEDS = [0.5, 1, 2, 4] as const;
+const CinematicView = lazy(() => import('./cinematic/CinematicView'));
+
+class CinematicBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return <div><p className="panel" role="status">The 3D view could not load. The network map is active.</p>{this.props.fallback}</div>;
+  }
+}
 type EventFilter = 'decisions' | 'work' | 'evidence' | 'all';
 
 function matchesEvent(event: TimelineEvent, filter: EventFilter) {
@@ -69,7 +79,8 @@ export function App() {
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [filter, setFilter] = useState<EventFilter>('decisions');
   const [page, setPage] = useState(0);
-  const [layout, setLayout] = useState<'operator' | 'spectator'>('operator');
+  const [layout, setLayout] = useState<'operator' | 'spectator'>(() => localStorage.getItem('blackwall-layout') === 'operator' ? 'operator' : 'spectator');
+  const [display, setDisplay] = useState<'2d' | '3d'>(() => localStorage.getItem('blackwall-display') === '2d' ? '2d' : '3d');
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(() => {
     const saved = localStorage.getItem('blackwall-theme');
     return saved === 'light' || saved === 'dark' ? saved : 'system';
@@ -116,6 +127,8 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('blackwall-theme', theme);
   }, [theme]);
+  useEffect(() => { localStorage.setItem('blackwall-layout', layout); }, [layout]);
+  useEffect(() => { localStorage.setItem('blackwall-display', display); }, [display]);
   useEffect(() => {
     if (initiallyPrepared.current) return;
     initiallyPrepared.current = true;
@@ -172,6 +185,8 @@ export function App() {
   const events = useMemo(() => run ? run.events.filter((event) => matchesEvent(event, filter)).toReversed() : [], [run, filter]);
   const pageStart = Math.min(page * 30, Math.max(0, Math.floor((events.length - 1) / 30) * 30));
   const sel = run && selected !== null ? run.events.find((e) => e.seq === selected) ?? null : null;
+  const selectAsset = (id: string) => { setAssetId(current => current === id ? null : id); setInspector('asset'); };
+  const map = run && <OperationsMap key={run.id} run={run} snapshot={snapshot} before={before} assetId={visibleAsset} theme={theme} onSelect={selectAsset} />;
   const scenarioLabel = run?.opposition?.label ?? 'First Contact';
   const inspect = (event: TimelineEvent) => {
     setSelected(event.seq);
@@ -234,6 +249,10 @@ export function App() {
               <button aria-pressed={view === 'defender'} onClick={() => setView('defender')}>Defender view</button>
               <button aria-pressed={view === 'observer'} onClick={() => setView('observer')}>Observer view</button>
             </div>
+            <div role="group" aria-label="Visualization" className="segments">
+              <button aria-pressed={display === '2d'} onClick={() => setDisplay('2d')}>2D map</button>
+              <button aria-pressed={display === '3d'} onClick={() => setDisplay('3d')}>3D terrarium</button>
+            </div>
             {view === 'observer'
               ? <p className="observer-banner" role="note">◆ Observer — ground truth shown.{run && ` Scenario: ${scenarioLabel}.`}</p>
               : null}
@@ -248,7 +267,12 @@ export function App() {
             <span><small>Dropped</small><strong className="bad">{snapshot?.work.dropped ?? '—'}</strong></span>
             <span><small>Actions left</small><strong>{snapshot?.budgetRemaining ?? '—'}</strong></span>
             <span className="inspected-tick"><small>{inspectTick === null ? 'Live tick' : 'Replay tick'}</small><strong>{tick}</strong></span></div>
-          <OperationsMap key={run.id} run={run} snapshot={snapshot} before={before} assetId={visibleAsset} theme={theme} onSelect={(id) => { setAssetId(assetId === id ? null : id); setInspector('asset'); }} />
+          {display === '2d' ? map : <CinematicBoundary key={`${run.id}/${run.view}`} fallback={map}>
+            <Suspense fallback={<section className="panel" aria-live="polite">Loading the 3D terrarium…</section>}>
+              <CinematicView run={run} snapshot={snapshot} before={before} selected={visibleAsset} event={sel}
+                live={inspectTick === null} animate={inspectTick === null || replayPlaying} theme={theme} onSelect={selectAsset} fallback={map} />
+            </Suspense>
+          </CinematicBoundary>}
           <aside className="panel workspace-inspector" aria-label="Inspector">
             <div className="segments" role="group" aria-label="Inspector panel"><button aria-pressed={inspector === 'asset'} onClick={() => setInspector('asset')}>Inspector</button><button aria-pressed={inspector === 'chat'} onClick={() => setInspector('chat')}>Evidence chat</button></div>
             {inspector === 'asset'
