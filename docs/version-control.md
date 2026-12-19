@@ -3,12 +3,13 @@
 Local Git only. There is no remote, and nothing is pushed or published unless the user asks for it explicitly.
 
 ## Rules for every session (Claude Code or Codex)
-- **Ask before each commit.** Show the file list and message first. Never amend, rebase, reset, force, clean, stash-drop or delete branches or tags without explicit approval.
-- **Commit only verified milestones.**
-  - First run `npm test` and `npm run build`.
-  - Record the evidence in docs/verification.md.
-  - Update HANDOVER.md and CHECKPOINT.md.
-  - Then commit, so that every commit is a working recovery point.
+- **Standing authorization (user, 2026-12-19):** at the end of every phase or prompt session (01–08, RESUME, AUDIT or any other), commit the work without asking.
+  1. Run `npm test` and `npm run build`.
+  2. Update every stale document: HANDOVER.md, CHECKPOINT.md, docs/verification.md, RUNBOOK.md, and any other doc the session made inaccurate.
+  3. Run the pre-commit check below.
+  4. Commit with `git add -A` (the .gitignore filters out private and generated files).
+- **Unfinished work:** if the phase's gate failed or is blocked, still commit, with a `wip(phase-NN): ... (gate blocked: <reason>)` message, so the state can be recovered. Never describe a failed gate as passed.
+- **Still need explicit approval:** push, publish, add a remote, amend, rebase, reset, force, clean, stash-drop, or delete branches or tags. Commits outside the end-of-session checkpoint, such as mid-session experiments, also need approval.
 - **Scope:** one logical milestone per commit. Don't mix unrelated work.
 - **Message style:** `<type>(phase-NN): <summary>`. Types are feat, fix, test, docs, chore and refactor. The body says what was verified, and where.
 - **Tags:** after a phase gate passes, add an annotated local tag `phase-NN-verified` on the commit holding that phase's evidence. A failed or blocked gate gets no tag.

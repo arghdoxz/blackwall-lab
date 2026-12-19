@@ -63,7 +63,7 @@ runs/               saved run records (ignored)
 - **AGENTS.md:** this file (Codex instructions) appeared during the session. CHECKPOINT.md is maintained per its convention.
 
 ## Version control
-- There is a local Git repository on `main` with no remote. Ask the user before every commit, and never push or run destructive operations. The workflow is in docs/version-control.md.
+- There is a local Git repository on `main` with no remote. Every phase or prompt session ends with a verified commit (pre-authorized), after all stale docs are updated. Never push or run destructive operations. The workflow is in docs/version-control.md.
 - Commit only verified milestones, then tag passed gates `phase-NN-verified`.
 - Check `git log --oneline --decorate` for the current checkpoints.
 

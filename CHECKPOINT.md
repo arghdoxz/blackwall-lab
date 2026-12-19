@@ -14,5 +14,5 @@
   - `config/local.example.json`, `START-LAB.bat`
   - `RUNBOOK.md`, `HANDOVER.md`, `docs/verification.md`, `CHECKPOINT.md`
 - **Verification:** `npm test` passed 46/46. Typecheck and build are clean. Live provider-test, compare and replay passed.
-- **Git:** the local repository was initialised on `main`, and .gitignore and .gitattributes are in place. The first commits wait on user approval; see docs/version-control.md.
+- **Git:** local repository on `main`. Commits are `ad52561` (brief, prompts, instructions) and `bb8c10e` (Phase 01), and the annotated tag `phase-01-verified` marks `bb8c10e`. There is no remote. See docs/version-control.md.
 - **Resume:** run `npm ci`, then `npm test`, then `npx blackwall compare --seed 42 --defenders none,playbook,adaptive`. Then follow prompts/02.txt.

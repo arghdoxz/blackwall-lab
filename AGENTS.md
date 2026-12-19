@@ -132,5 +132,10 @@ Before finishing:
 4. Identify the next exact development task.
 5. Provide concise testing instructions.
 6. Report unresolved limitations honestly.
+7. Update any other stale documentation, run tests and build, and commit to local Git.
+   - The user has pre-authorized this end-of-session commit; follow docs/version-control.md.
+   - Tag a passed gate `phase-NN-verified`.
+   - Commit a failed or blocked gate as `wip(...)`.
+   - Never push, add a remote or run destructive Git operations without explicit approval.
 
 The next session may be performed by either Claude Code or Codex.
