@@ -21,6 +21,21 @@ export interface SceneFrame {
     state: 'monitoring' | 'investigating' | 'waiting' | 'evaluating' | 'acting' | 'verifying' | 'unsuccessful' | 'adaptation' | 'recovery' | 'unavailable';
     target: string | null;
     label: string;
+    /** Type of the recorded event behind this state, or a derived cause (pending, adaptation, waiting, unavailable, frozen). */
+    cause?: string;
+  };
+  /** Observable run flags the guardian and effects use. */
+  signals: { frozen: boolean; complete: boolean; pendingVerification: boolean; waitingMs: number; live: boolean };
+  /** Scoped storytelling cues for effects. Everything here comes from the snapshot or defender-visible events. */
+  stage: {
+    phase: 'normal' | 'incident' | 'response' | 'failed' | 'adaptation' | 'recovery';
+    pendingTarget: string | null;
+    failedTargets: string[];
+    adaptedTarget: string | null;
+    adaptedFrom: string | null;
+    restoredTargets: string[];
+    hitTargets: string[];
+    damage: Map<string, number>;
   };
   incidents: { target: string; kind: 'uncertainty' | 'integrity' | 'availability' | 'session' | 'transfer' | 'benign'; label: string; privileged: boolean }[];
   staff: { id: string; deptId: string; target: string | null }[];
@@ -150,7 +165,7 @@ const cards: Record<string, IncidentKind> = {
   integrity_drain: 'integrity', spread: 'integrity', backup_corrupt: 'integrity',
   availability_drop: 'availability', session_risk: 'session', transfer_spike: 'transfer', benign_spike: 'benign', control_resist: 'integrity',
 };
-const defenderSceneEvents = new Set([
+export const defenderSceneEvents = new Set([
   'job_completed', 'evidence', 'decision_requested', 'decision_accepted', 'decision_rejected',
   'missed_decision', 'verification_failed', 'verification_passed', 'restore_completed', 'restore_failed', 'run_frozen',
 ]);
@@ -191,19 +206,30 @@ export function projectScene({ run, snapshot, before, layout, selected, event, l
   const evidence = findLast(['evidence']);
   const activityTarget = visibleId(relevant && targetOf(relevant)) ?? visibleId(evidence && targetOf(evidence));
   let guardian = guardianFor(relevant, activityTarget, false);
+  let cause: string | undefined = guardian ? relevant?.type : undefined;
+  let pendingVerification = false;
   if (pending && pastAction && !focus && !outcome && !failure && !action) {
     guardian = guardianFor(undefined, visibleId(targetOf(pastAction)), true);
+    cause = 'pending';
+    pendingVerification = true;
   }
   if (!focus && snapshot.adaptationVerified && before?.tick === now - 1 && before.adaptationVerified === false) {
     guardian = { state: 'adaptation', target: visibleId(outcome && targetOf(outcome)), label: 'A different response was verified' };
+    cause = 'adaptation';
   }
   if (live && !focus && !['none', 'playbook', 'adaptive'].includes(run.defenderKind) && run.inferenceUnavailable) {
     guardian = { state: 'unavailable', target: null, label: 'Model unavailable' };
+    cause = 'unavailable';
   } else if (live && !focus && run.defenderDecisionInFlight) {
     guardian = { state: 'waiting', target: activityTarget, label: 'Waiting for defender inference' };
+    cause = 'waiting';
   }
-  if (live && !focus && run.status === 'stopped') guardian = { state: 'monitoring', target: null, label: 'Run frozen' };
+  const frozen = Boolean(live && !focus && run.status === 'stopped') || (current.some(({ type }) => type === 'run_frozen') && guardian?.label === 'Run frozen');
+  if (live && !focus && run.status === 'stopped') { guardian = { state: 'monitoring', target: null, label: 'Run frozen' }; cause = 'frozen'; }
   guardian ??= { state: 'monitoring', target: null, label: run.defenderKind === 'none' ? 'Monitoring · no defender' : 'Monitoring' };
+  if (cause) guardian = { ...guardian, cause };
+  const signals = { frozen, complete: Boolean(live && run.status === 'complete' && !focus), pendingVerification,
+    waitingMs: live && run.defenderDecisionInFlight ? run.decisionElapsedMs ?? 0 : 0, live };
 
   const incidents: SceneFrame['incidents'] = [];
   const prior = new Map(before?.assets.map((asset) => [asset.id, asset]));
@@ -227,6 +253,32 @@ export function projectScene({ run, snapshot, before, layout, selected, event, l
         label: card ? card.replaceAll('_', ' ') : 'Recorded synthetic effect', privileged: true });
     }
   }
+  const outcomes = new Map<string, boolean>();
+  for (const entry of events) {
+    const id = visibleId(targetOf(entry));
+    if (!id) continue;
+    if (entry.type === 'verification_failed' || entry.type === 'restore_failed') outcomes.set(id, false);
+    else if (entry.type === 'verification_passed' || entry.type === 'restore_completed') outcomes.set(id, true);
+  }
+  const failedTargets = Array.from(outcomes).filter(([, ok]) => !ok).map(([id]) => id).sort();
+  const restoredTargets = current.filter(({ type }) => type === 'restore_completed').flatMap((entry) => visibleId(targetOf(entry)) ?? []);
+  const passed = events.findLast((entry) => entry.type === 'verification_passed');
+  const failedBefore = passed && events.findLast((entry) => entry.type === 'verification_failed' && entry.seq < passed.seq);
+  const adaptedTarget = snapshot.adaptationVerified && passed ? visibleId(targetOf(passed)) : null;
+  const adaptedFrom = adaptedTarget && failedBefore ? visibleId(targetOf(failedBefore)) : null;
+  const damage = new Map<string, number>();
+  for (const asset of assets.values()) {
+    const worst = Math.min(asset.integrity, asset.availability);
+    if (worst < 94) damage.set(asset.id, Math.min(1, (94 - worst) / 54));
+  }
+  const hitTargets = incidents.filter((incident) => incident.privileged || /fell$/.test(incident.label)).map((incident) => incident.target);
+  const phase: SceneFrame['stage']['phase'] = restoredTargets.length || guardian.state === 'recovery' ? 'recovery'
+    : guardian.state === 'adaptation' || (adaptedTarget && guardian.target === adaptedTarget) ? 'adaptation'
+    : failedTargets.length && (guardian.state === 'unsuccessful' || !pending) ? 'failed'
+    : pending || guardian.state === 'acting' || guardian.state === 'verifying' ? 'response'
+    : damage.size || incidents.length ? 'incident' : 'normal';
+  const stage: SceneFrame['stage'] = { phase, pendingTarget: pending && pastAction ? visibleId(targetOf(pastAction)) : null, failedTargets,
+    adaptedTarget, adaptedFrom, restoredTargets, hitTargets: Array.from(new Set(hitTargets)), damage };
   const onShift = new Set(snapshot.staffOnShift ?? []);
   const jobs = new Map(run.org.jobs.map((job) => [job.id, job]));
   const staffTargets = new Map<string, string>();
@@ -251,7 +303,7 @@ export function projectScene({ run, snapshot, before, layout, selected, event, l
         : now === 0 ? 'Step through routine work, then begin the incident.'
         : guardian.state === 'monitoring' && current.some(({ type }) => type === 'job_completed') ? 'People are completing routine work'
           : guardian.label;
-  return { layout, assets, edges, selected: visibleId(selected), guardian,
+  return { layout, assets, edges, selected: visibleId(selected), guardian, signals, stage,
     incidents: incidents.sort((a, b) => Number(b.privileged) - Number(a.privileged)), staff, caption, tick: now,
     focusEvent: major?.seq ?? null, focusTarget: formation ?? null };
 }

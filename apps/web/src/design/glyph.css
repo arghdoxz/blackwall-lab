@@ -1,0 +1,60 @@
+.guardian-glyph { --gg: var(--c-healthy); display: block; flex: none; overflow: visible; }
+.guardian-glyph[data-state=investigating], .guardian-glyph[data-state=waiting] { --gg: var(--c-investigate); }
+.guardian-glyph[data-state=evaluating], .guardian-glyph[data-state=acting] { --gg: var(--c-defense); }
+.guardian-glyph[data-state=unsuccessful] { --gg: var(--c-threat); }
+.guardian-glyph[data-state=adaptation] { --gg: var(--c-adapt); }
+.guardian-glyph[data-state=unavailable], .guardian-glyph[data-state=frozen] { --gg: var(--c-text-2); }
+.gg-body { fill: light-dark(#F7FBFC, #EAF2F5); stroke: var(--c-line); stroke-width: 1.2; }
+.gg-visor { fill: #0A1424; }
+.gg-ear path { fill: light-dark(#F7FBFC, #EAF2F5); stroke: var(--c-line); stroke-width: 1.2; }
+.gg-ear { transform-box: fill-box; transition: transform var(--dur-slow) var(--ease-out); }
+.gg-ear-l { transform-origin: 100% 100%; }
+.gg-ear-r { transform-origin: 0 100%; }
+.gg-eye { transform-box: fill-box; transform-origin: center; transition: transform var(--dur-base) var(--ease-out), opacity var(--dur-base); }
+.gg-eye ellipse { fill: var(--gg); transition: fill var(--dur-base); filter: drop-shadow(0 0 2.500px var(--gg)); }
+.gg-arc { fill: none; stroke: var(--gg); stroke-width: 2.600; stroke-linecap: round; opacity: 0; transition: opacity var(--dur-base); filter: drop-shadow(0 0 2px var(--gg)); }
+.gg-core { fill: var(--gg); transition: fill var(--dur-base); filter: drop-shadow(0 0 3px var(--gg)); }
+.gg-emote circle { fill: #0A1424; stroke: var(--gg); stroke-width: 1.200; }
+.gg-emote text { fill: var(--gg); font: 700 10px var(--font-ui); }
+
+/* Eye shape, ear angle and core per state */
+[data-state=monitoring] .gg-eye { transform: scale(1, 1); }
+[data-state=investigating] .gg-eye-l { transform: scale(1.250, .55) rotate(-8deg); }
+[data-state=investigating] .gg-eye-r { transform: scale(1.250, .55) rotate(8deg); }
+[data-state=investigating] .gg-ear-l { transform: rotate(-12deg); }
+[data-state=investigating] .gg-ear-r { transform: rotate(12deg); }
+[data-state=waiting] .gg-eye { transform: scale(.55, .55); }
+[data-state=evaluating] .gg-eye-l { transform: scale(1, 1.150) rotate(6deg); }
+[data-state=evaluating] .gg-eye-r { transform: scale(1, 1.150) rotate(-6deg); }
+[data-state=acting] .gg-eye { transform: scale(1.200, .8); }
+[data-state=acting] .gg-ear-l { transform: rotate(-22deg); }
+[data-state=acting] .gg-ear-r { transform: rotate(22deg); }
+[data-state=verifying] .gg-eye, [data-state=recovery] .gg-eye, [data-state=complete] .gg-eye { opacity: 0; }
+[data-state=verifying] .gg-arc, [data-state=recovery] .gg-arc, [data-state=complete] .gg-arc { opacity: 1; }
+[data-state=unsuccessful] .gg-eye-l { transform: scale(1, .7) rotate(-18deg); }
+[data-state=unsuccessful] .gg-eye-r { transform: scale(1, .7) rotate(18deg); }
+[data-state=unsuccessful] .gg-ear-l { transform: rotate(38deg); }
+[data-state=unsuccessful] .gg-ear-r { transform: rotate(-38deg); }
+[data-state=adaptation] .gg-eye { transform: scale(.8, 1.300) rotate(45deg); }
+[data-state=adaptation] .gg-ear-l { transform: rotate(-30deg); }
+[data-state=adaptation] .gg-ear-r { transform: rotate(30deg); }
+[data-state=recovery] .gg-ear-l { transform: rotate(-8deg); }
+[data-state=recovery] .gg-ear-r { transform: rotate(8deg); }
+[data-state=unavailable] .gg-eye, [data-state=frozen] .gg-eye { transform: scale(1.300, .14); }
+[data-state=unavailable] .gg-ear-l, [data-state=frozen] .gg-ear-l { transform: rotate(30deg); }
+[data-state=unavailable] .gg-ear-r, [data-state=frozen] .gg-ear-r { transform: rotate(-30deg); }
+[data-state=unavailable] .gg-core, [data-state=frozen] .gg-core { filter: none; opacity: .5; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .guardian-glyph[data-state=monitoring] .gg-core, .guardian-glyph[data-state=waiting] .gg-core { animation: gg-pulse 2.400s ease-in-out infinite; }
+  .guardian-glyph[data-state=waiting] .gg-eye { animation: gg-think 1.600s ease-in-out infinite; }
+  .guardian-glyph[data-state=investigating] .gg-eye { animation: gg-scan 1.800s ease-in-out infinite; }
+  .gg-emote { animation: gg-pop var(--dur-slow) var(--ease-spring); transform-box: fill-box; transform-origin: center; }
+}
+@keyframes gg-pulse { 50% { opacity: .45; } }
+@keyframes gg-think { 50% { transform: scale(.55, .55) translateY(1.500px); } }
+@keyframes gg-scan { 50% { translate: 1.500px 0; } }
+@keyframes gg-pop { from { transform: scale(.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .gg-ear, .gg-eye, .gg-arc, .gg-core { transition: none; }
+}

@@ -1,7 +1,9 @@
 ﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RunView, Snapshot, TimelineEvent } from '../api';
+import { beatsForTick } from './director';
 import { makeLayout, projectScene, type Quality, type SceneLayout } from './projection';
-import { createStage, QUALITY_FPS } from './stage';
+import { reactionsForTick } from './reactions';
+import { createStage, QUALITY_FPS, type DirectorView, type ReactionView } from './stage';
 import './cinematic.css';
 
 interface Props {
@@ -15,6 +17,10 @@ interface Props {
   theme: 'system' | 'dark' | 'light';
   onSelect: (id: string) => void;
   fallback: ReactNode;
+  /** Director starts on when no preference is stored (spectator view). */
+  directorDefault?: boolean;
+  /** Let the stage fill the available height instead of the fixed clamp. */
+  fill?: boolean;
 }
 
 const presets: Quality[] = ['minimal', 'balanced', 'cinematic'];
@@ -23,7 +29,7 @@ type Stage = ReturnType<typeof createStage>;
 type SceneLayoutAsset = SceneLayout['assets'][number];
 
 export default function CinematicView(props: Props) {
-  const { run, snapshot, before, selected, event, live, animate, theme, onSelect, fallback } = props;
+  const { run, snapshot, before, selected, event, live, animate, theme, onSelect, fallback, directorDefault = false, fill = false } = props;
   const [quality, setQuality] = useState<Quality>(() => {
     const saved = localStorage.getItem('blackwall-graphics');
     return presets.find(item => item === saved) ?? 'balanced';
@@ -36,6 +42,14 @@ export default function CinematicView(props: Props) {
   const [autoCamera, setAutoCamera] = useState(() => localStorage.getItem('blackwall-event-framing') === 'true');
   const [systemReduced, setSystemReduced] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [systemLight, setSystemLight] = useState(() => !matchMedia('(prefers-color-scheme: dark)').matches);
+  const [director, setDirector] = useState(() => {
+    const saved = localStorage.getItem('blackwall-director');
+    return saved === null ? directorDefault : saved === 'true';
+  });
+  const [directorView, setDirectorView] = useState<DirectorView>({ enabled: director, manual: false, shot: null });
+  const [reaction, setReaction] = useState<ReactionView | null>(null);
+  const emote = useRef<HTMLSpanElement>(null);
+  const lastTick = useRef<{ run: string; tick: number } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
@@ -45,6 +59,8 @@ export default function CinematicView(props: Props) {
   const stage = useRef<Stage>(null);
   const select = useRef(onSelect);
   const followingRef = useRef(following);
+  const directorRef = useRef(director);
+  directorRef.current = director;
   const layoutInput = snapshot ?? run.snapshots.at(-1);
   const frameInput = useRef(layoutInput);
   select.current = onSelect;
@@ -80,11 +96,13 @@ export default function CinematicView(props: Props) {
     if (!node || !layout || failure) return;
     try {
       const view = createStage({
-        canvas: node, layout, quality, light,
+        canvas: node, layout, quality, light, directorEnabled: directorRef.current,
         onSelect: id => select.current(id),
         onHover: setHover,
         onManualCamera: () => setFollowing(false),
         onLost: () => setFailure('The browser lost its 3D graphics context.'),
+        onReaction: setReaction,
+        onDirector: setDirectorView,
       });
       stage.current = view;
       return () => {
@@ -107,6 +125,30 @@ export default function CinematicView(props: Props) {
   useEffect(() => {
     if (autoCamera && !followingRef.current && frame?.focusEvent !== null && frame?.focusTarget) stage.current?.focus(frame.focusTarget);
   }, [autoCamera, frame?.focusEvent, frame?.focusTarget]);
+
+  // Reactions and shots come only from the defender-visible event delta of the tick that just became current.
+  const currentTick = snapshot?.tick;
+  useEffect(() => {
+    if (!frame || !snapshot || currentTick === undefined) return;
+    const previous = lastTick.current;
+    lastTick.current = { run: run.id, tick: currentTick };
+    if (!previous || previous.run !== run.id || previous.tick === currentTick) return;
+    const lite = new Map(snapshot.assets.map(asset => [asset.id, { id: asset.id, label: asset.label, integrity: asset.integrity, availability: asset.availability }]));
+    const prior = before?.tick === currentTick - 1 ? new Map(before.assets.map(asset => [asset.id, { id: asset.id, label: asset.label, integrity: asset.integrity, availability: asset.availability }])) : undefined;
+    const adaptationNow = Boolean(snapshot.adaptationVerified && before?.tick === currentTick - 1 && before.adaptationVerified === false);
+    const reactions = reactionsForTick({ tick: currentTick, events: run.events, assets: lite, before: prior, workDropped: snapshot.work.dropped, beforeWorkDropped: before?.work.dropped, adaptationNow });
+    const beats = beatsForTick(run.events, currentTick, id => lite.has(id), { now: adaptationNow, targetId: frame.stage.adaptedTarget });
+    stage.current?.react(reactions, beats);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTick, run.id]);
+
+  useEffect(() => {
+    stage.current?.setDirector(director);
+  }, [director, layout, quality, light, failure]);
+
+  useEffect(() => {
+    stage.current?.emote(reaction?.emote ? emote.current : null);
+  }, [reaction?.emote, layout, quality, light, failure]);
 
   const labelAsset = selected ?? hover;
   useEffect(() => {
@@ -137,8 +179,8 @@ export default function CinematicView(props: Props) {
     setFollowing(false);
     stage.current?.overview();
   };
-  return <section className="cinematic panel" data-testid="cinematic-view" data-tick={snapshot?.tick}
-    data-guardian={frame?.guardian.state} data-asset={selected ?? ''} data-reduced={reduced} data-quality={quality}
+  return <section className={`cinematic panel${fill ? ' fill' : ''}`} data-testid="cinematic-view" data-tick={snapshot?.tick}
+    data-guardian={frame?.guardian.state} data-reaction={reaction?.kind ?? ''} data-emote={reaction?.emote ?? ''} data-director={directorView.enabled ? (directorView.manual ? 'manual' : directorView.shot ?? 'overview') : 'off'} data-asset={selected ?? ''} data-reduced={reduced} data-quality={quality}
     data-opposition={frame?.incidents.filter(item => item.privileged).length} data-suspended={fastRun} aria-label="3D terrarium">
     <div className="cinematic-toolbar">
       <div className="cinematic-name"><h2>Terrarium</h2><small>{layout.districts.length} districts · {layout.assets.length} assets</small></div>
@@ -146,6 +188,7 @@ export default function CinematicView(props: Props) {
         <button type="button" onClick={reset}>Overview</button>
         <button type="button" onClick={focus} disabled={!selected}>Focus asset</button>
         <button type="button" onClick={() => setFollowing(!following)} aria-pressed={following}>Follow guardian</button>
+        {director && directorView.manual && <button type="button" className="cinematic-resume" onClick={() => { setFollowing(false); stage.current?.resumeDirector(); }}>Resume director</button>}
         <details className="cinematic-settings">
           <summary>Graphics</summary>
           <div className="cinematic-settings-body">
@@ -164,6 +207,10 @@ export default function CinematicView(props: Props) {
               setMotion(change.target.value);
               localStorage.setItem('blackwall-motion', change.target.value);
             }}><option value="system">System</option><option value="reduce">Reduced</option><option value="full">Full</option></select></label>
+            <label><input type="checkbox" checked={director} onChange={change => {
+              setDirector(change.target.checked);
+              localStorage.setItem('blackwall-director', String(change.target.checked));
+            }} /> Camera director</label>
             <label><input type="checkbox" checked={autoCamera} onChange={change => {
               setAutoCamera(change.target.checked);
               localStorage.setItem('blackwall-event-framing', String(change.target.checked));
@@ -182,6 +229,7 @@ export default function CinematicView(props: Props) {
       <span className="cinematic-scope">{run.view === 'observer' ? 'Observer · ground truth' : 'Defender · observed state'}</span>
       <div hidden={!frame} aria-hidden="true">{layout.districts.map((district, index) =>
         <span key={district.id} className="cinematic-district" data-district-label={index}>{district.label}</span>)}</div>
+      {reaction?.emote && <span ref={emote} className="cinematic-emote" data-kind={reaction.kind} aria-hidden="true">{reaction.emote}</span>}
       {name && <span ref={tag} className="cinematic-tag">{name}</span>}
       {fastRun && <p className="cinematic-sleep">3D suspended during run to end</p>}
       <div className="cinematic-caption">

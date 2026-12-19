@@ -61,6 +61,11 @@ async function value(selector: string, next: string) {
 }
 
 const button = (label: string) => click(item(label));
+/** The desktop shell hides pages behind the left rail; navigate before touching a page's controls. */
+async function goto(route: string) {
+  await browser.evaluate(`location.hash = '#/${route}'`);
+  await until(`document.querySelector('.rail a[aria-current="page"]')?.getAttribute('href') === '#/${route}'`, `${route} page`);
+}
 const ready = (at: number) => until(`${runState}?.dataset.activity === 'idle' && ${tick} === ${at}`, `settled tick ${at}`);
 const rendered = () => until(`${frames} > 1`, 'WebGL rendered frames');
 const currentRun = () => until<string>(`${workspace}?.dataset.runId`, 'active run ID');
@@ -136,6 +141,7 @@ function gpuMemory() {
 }
 
 async function benchmark(size: number) {
+  await goto('setup');
   await button(`${size} assets`);
   await until(`Array.from(document.querySelectorAll('#run-setup .preview dt')).some(el => el.textContent === 'Assets' && new RegExp('^${size}( |$)').test(el.nextElementSibling.textContent))`, `preview ${size}`);
   await newRun();
@@ -186,6 +192,7 @@ try {
   await rendered();
   await screenshot('01-first-launch');
 
+  await goto('setup');
   await value('#setup-defender', 'adaptive');
   await newRun();
   for (let i = 1; i <= 5; i++) { await button('Step'); await ready(i); }
@@ -240,6 +247,7 @@ try {
 
   await review(6);
   await button('Operator');
+  await goto('saves');
   await button('Branch from tick 6');
   const branch = await until<string>(`${workspace}?.dataset.runId !== ${JSON.stringify(parent)} && ${workspace}?.dataset.runId`, 'run branched in 3D');
   await ready(6);
@@ -262,6 +270,7 @@ try {
   assert.ok((await replayRecord(branchRecord)).match);
   console.log('3D gate: same selection, scoped incident, failed containment, adaptation, restoration, replay, branch and assistance.');
 
+  await goto('setup');
   await value('#setup-defender', 'model');
   await click(node('#setup-mock'));
   await newRun();
@@ -316,11 +325,13 @@ try {
   console.log('3D gate: slow mock, pause, outage and retry, unattended suspension, reduced motion, context loss and retry.');
 
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  await goto('setup');
   await value('#setup-defender', 'playbook');
   await click(node('#run-setup input[name="orgpreset"]:not(:checked)'));
   const performance = { graphics, renderer, size50: await benchmark(50), size200: await benchmark(200) };
   await writeFile(join(output, 'render-metrics.json'), JSON.stringify(performance, null, 2));
   await screenshot('09-generated-200');
+  await goto('setup');
   await value('#run-setup input[aria-invalid]', '1000');
   await until(`Array.from(document.querySelectorAll('#run-setup .preview dt')).some(el => el.textContent === 'Assets' && /^1000( |$)/.test(el.nextElementSibling.textContent))`, '1,000-asset preview');
   await newRun();
@@ -329,12 +340,12 @@ try {
   await value('[aria-label="Select 3D asset"]', lastAsset);
   await until(`${readScene}?.asset === ${JSON.stringify(lastAsset)}`, 'dense scene asset inspection');
   await button('Focus asset');
-  await browser.evaluate('scrollTo(0, document.body.scrollHeight)');
+  await goto('settings');
   await delay(220);
   const offscreen = await browser.evaluate<number>(frames);
   await delay(320);
   assert.equal(await browser.evaluate(frames), offscreen, 'the offscreen canvas submits no frames');
-  await browser.evaluate('scrollTo(0,0)');
+  await goto('sim');
   await until(`${frames} > ${offscreen}`, 'scene resumes on-screen');
 
   await button('2D map');

@@ -43,3 +43,18 @@
 @media (max-width: 540px) {
   .cinematic-stage, .spectator .cinematic-stage { height: 350px; }
 }
+
+/* Phase 06B stream B: overlay, emote, badges, resume, fill */
+.cinematic-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.cinematic-asset-label, .cinematic-badge, .cinematic-emote { position: absolute; top: 0; left: 0; white-space: nowrap; pointer-events: none; visibility: hidden; }
+.cinematic-asset-label { font-size: .68rem; padding: 1px 5px; border-radius: 3px; color: #e3f4f2; background: #0a1c2cc4; border: 1px solid #3f6679; }
+.cinematic-badge { font-size: .74rem; font-weight: 650; padding: 3px 9px; border-radius: 999px; color: #e6f5f2; background: #0a1f30ee; border: 1px solid #5fd2bd; }
+.cinematic-badge[data-health='affected'] { border-color: #f06a85; color: #ffe2e8; }
+.cinematic-emote { z-index: 3; min-width: 1.7rem; text-align: center; font-size: 1.05rem; font-weight: 800; line-height: 1; padding: 5px 8px; border-radius: 12px; color: #12304a; background: #fff1e4; border: 2px solid #5b8bb0; box-shadow: 0 2px 8px #0006; }
+.cinematic-emote[data-kind='startle'], .cinematic-emote[data-kind='flinch'] { border-color: #f06a85; color: #a2243f; }
+.cinematic-emote[data-kind='verified'], .cinematic-emote[data-kind='restore'] { border-color: #5fd2a6; color: #0b6a4a; }
+.cinematic-emote[data-kind='adapt'] { border-color: #b29af2; color: #5a3fb0; }
+.cinematic-resume { border-color: #6ba8ff; }
+.cinematic.fill { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.cinematic.fill .cinematic-stage, .spectator .cinematic.fill .cinematic-stage { flex: 1 1 auto; height: auto; min-height: 320px; }
+@media (prefers-reduced-motion: reduce) { .cinematic-emote { transition: none; } }

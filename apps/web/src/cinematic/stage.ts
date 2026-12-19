@@ -1,32 +1,49 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createActors } from './actors';
+import { createDirector, handOver, offer, resume, setEnabled, shotPose, step as stepDirector, type Beat, type DirectorState } from './director';
+import { createEffects, moodFor } from './effects';
+import { arcLerp, boundsOf, cornersOf, easeInOut, frameBox, poseOf, positionOf, type CameraPose } from './framing';
+import { createBrain, createGuardian } from './guardian';
+import { MOODS, type MoodName } from './palette';
 import type { Quality, SceneFrame, SceneLayout } from './projection';
+import { uiReaction, type ActiveReaction, type Reaction } from './reactions';
 import { createWorld } from './world';
 
 export const QUALITY_FPS: Record<Quality, number> = { minimal: 30, balanced: 45, cinematic: 60 };
 const pixelDensity: Record<Quality, number> = { minimal: 0.8, balanced: 1.25, cinematic: 1.65 };
 const sampleLimit = 240;
+const labelLimit = 9;
+const MOVE_SECONDS = 0.95;
+const SHOT_MOVE_SECONDS = 1.7;
+
+export interface ReactionView { kind: string; emote: string; text: string; target: string | null; decorative: boolean }
+export interface DirectorView { enabled: boolean; manual: boolean; shot: string | null }
 
 interface StageOptions {
   canvas: HTMLCanvasElement;
   layout: SceneLayout;
   quality: Quality;
   light: boolean;
+  directorEnabled?: boolean;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
   onManualCamera: () => void;
   onLost: () => void;
+  onReaction?: (reaction: ReactionView | null) => void;
+  onDirector?: (state: DirectorView) => void;
 }
 
-export function createStage({ canvas, layout, quality, light, onSelect, onHover, onManualCamera, onLost }: StageOptions) {
+export function createStage({ canvas, layout, quality, light, directorEnabled = false, onSelect, onHover, onManualCamera, onLost, onReaction, onDirector }: StageOptions) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = light ? 1.2 : 1.13;
 
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(light ? 0xe9fffd : 0xc4f3ff, light ? 0x73858d : 0x49668b, 2.45));
+  const hemisphere = new THREE.HemisphereLight(MOODS.calm.sky, MOODS.calm.ground, MOODS.calm.intensity);
+  if (light) { hemisphere.color.setHex(0xe9fffd); hemisphere.groundColor.setHex(0x73858d); }
+  scene.add(hemisphere);
   const key = new THREE.DirectionalLight(0xffefd7, 2.8);
   key.position.set(-12, 20, 13);
   scene.add(key);
@@ -34,30 +51,57 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
   rim.position.set(8, 7, -15);
   scene.add(rim);
 
-  const camera = new THREE.PerspectiveCamera(37, 1, 0.1, layout.radius * 20 + 150);
+  const camera = new THREE.PerspectiveCamera(37, 1, 0.1, layout.radius * 24 + 200);
   const controls = new OrbitControls(camera, canvas);
   controls.minDistance = 4;
   controls.maxDistance = layout.radius * 8 + 40;
   controls.maxPolarAngle = Math.PI * 0.48;
   const world = createWorld(scene, layout, quality, light);
-  const actors = createActors(scene, layout, quality);
+  const actors = createActors(scene, layout, quality, world.paths);
+  const effects = createEffects(scene, layout, quality, light, world.anchor);
+  const guardian = createGuardian(scene, layout, quality);
+  const brain = createBrain();
   const meter = canvas.dataset;
   meter.frames = '0';
   const ray = new THREE.Raycaster();
   const cursor = new THREE.Vector2();
   const projected = new THREE.Vector3();
   const direction = new THREE.Vector3(0.88, 0.92, 1.24).normalize();
-  const destination = new THREE.Vector3();
+  const point = new THREE.Vector3();
   const target = new THREE.Vector3();
-  const offset = new THREE.Vector3();
   const assets = new Map(layout.assets.map(asset => [asset.id, asset]));
+  const districtOf = new Map(layout.districts.map(district => [district.id, district]));
+  const bounds = boundsOf(layout.districts);
+  const corners = cornersOf(bounds);
   const intervals: number[] = [];
   const submission: number[] = [];
   let marker: { element: HTMLElement; position: THREE.Vector3 } | null = null;
+  let emoteElement: HTMLElement | null = null;
   const districtMarkers = layout.districts.map((district, index) => ({
     element: canvas.parentElement?.querySelector<HTMLElement>(`[data-district-label="${index}"]`),
     position: new THREE.Vector3(district.x, -0.3, district.z + district.depth / 2 + 0.3),
   }));
+
+  // Imperative overlay: pooled asset labels and district badges. It is pure presentation of the scoped frame.
+  const overlay = document.createElement('div');
+  overlay.className = 'cinematic-overlay';
+  overlay.setAttribute('aria-hidden', 'true');
+  const badges = layout.districts.map((district, index) => {
+    const element = document.createElement('span');
+    element.className = 'cinematic-badge';
+    element.dataset.districtBadge = String(index);
+    element.hidden = true;
+    overlay.append(element);
+    return { element, district, text: '' };
+  });
+  const labels = Array.from({ length: labelLimit }, () => {
+    const element = document.createElement('span');
+    element.className = 'cinematic-asset-label';
+    element.hidden = true;
+    overlay.append(element);
+    return element;
+  });
+  canvas.parentElement?.append(overlay);
   let hoverPoint: { x: number; y: number } | null = null;
   let pointerDown: { x: number; y: number } | null = null;
   let frame: SceneFrame | null = null;
@@ -66,8 +110,8 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
   let reduced = false;
   let animate = true;
   let following = false;
-  let moving = false;
   let raf = 0;
+  let wake = 0;
   let frames = 0;
   let lastRender = 0;
   let nextRender = 0;
@@ -79,28 +123,51 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
   let disposed = false;
   let cameraReady = false;
   let renderNeeded = true;
+  let transition: { from: CameraPose; to: CameraPose; elapsed: number; duration: number } | null = null;
+  let director: DirectorState = createDirector(directorEnabled);
+  let shotKey = '';
+  let reactionKey = '';
+  let overviewPose: CameraPose = poseOf({ x: 0, y: 0.35, z: 0 }, { x: 14, y: 14, z: 18 });
+  let currentMood: MoodName = 'calm';
+  const moodSky = new THREE.Color(MOODS.calm.sky);
+  const moodGround = new THREE.Color(MOODS.calm.ground);
+  const moodTarget = new THREE.Color();
+  let moodIntensity: number = MOODS.calm.intensity;
+  const now = () => performance.now() / 1000;
+  const announceDirector = () => onDirector?.({ enabled: director.enabled, manual: director.manual, shot: director.current?.kind ?? null });
 
-  const fitDistance = () => {
-    const vertical = THREE.MathUtils.degToRad(camera.fov / 2);
-    const horizontal = Math.atan(Math.tan(vertical) * camera.aspect);
-    return Math.max(12, layout.radius * 0.82 / Math.sin(Math.min(vertical, horizontal)));
-  };
+  const currentPose = () => poseOf(controls.target, camera.position);
+  function computeOverview() {
+    const fit = frameBox(corners, { x: 0, y: 0.35, z: 0 }, direction, camera.fov, camera.aspect, 0.95);
+    overviewPose = poseOf(fit.target, { x: fit.target.x + direction.x * fit.distance, y: fit.target.y + direction.y * fit.distance, z: fit.target.z + direction.z * fit.distance });
+    controls.maxDistance = Math.max(layout.radius * 8 + 40, overviewPose.radius * 1.9);
+  }
 
-  function focus(position: THREE.Vector3, distance: number, snap: boolean) {
-    target.copy(position);
-    destination.copy(position).addScaledVector(direction, distance);
-    moving = !snap && !reduced;
-    if (!moving) {
-      camera.position.copy(destination);
-      controls.target.copy(target);
-      controls.update();
-    }
+  function applyPose(pose: CameraPose) {
+    const position = positionOf(pose);
+    controls.target.set(pose.tx, pose.ty, pose.tz);
+    camera.position.set(position.x, position.y, position.z);
+    controls.update();
+  }
+
+  function moveTo(pose: CameraPose, snap: boolean, seconds = MOVE_SECONDS) {
+    if (snap || reduced) {
+      transition = null;
+      applyPose(pose);
+    } else transition = { from: currentPose(), to: pose, elapsed: 0, duration: seconds };
     invalidate();
   }
 
   function overview(snap = false) {
     following = false;
-    focus(new THREE.Vector3(0, 0.35, 0), fitDistance(), snap);
+    moveTo(overviewPose, snap);
+  }
+
+  function focusPose(id: string, distance = 12.8): CameraPose | null {
+    const asset = assets.get(id);
+    if (!asset) return null;
+    const at = { x: asset.x, y: 0.92, z: asset.z };
+    return poseOf(at, { x: at.x + direction.x * distance, y: at.y + direction.y * distance, z: at.z + direction.z * distance });
   }
 
   function sizeRenderer() {
@@ -117,10 +184,12 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     sizeRenderer();
+    const wasOverview = !cameraReady || currentPose().radius >= overviewPose.radius * 0.97;
+    computeOverview();
     if (!cameraReady) {
       cameraReady = true;
       overview(true);
-    }
+    } else if (wasOverview && !director.current) applyPose(overviewPose);
     invalidate();
   }
 
@@ -140,43 +209,144 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
     schedule();
   }
 
-  function positionLabel(element: HTMLElement, position: THREE.Vector3) {
-    projected.copy(position).project(camera);
-    const x = (projected.x + 1) * width / 2;
-    const y = (1 - projected.y) * height / 2;
-    const show = projected.z > -1 && projected.z < 1 && x > 45 && y > 38 && x < width - 45 && y < height - 47;
-    element.style.visibility = show ? 'visible' : 'hidden';
-    if (show) element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -70%)`;
+  function wakeIn(seconds: number) {
+    clearTimeout(wake);
+    if (Number.isFinite(seconds)) wake = window.setTimeout(() => { if (!disposed) invalidate(); }, Math.max(30, seconds * 1000 + 40));
   }
 
-  function draw(now: number) {
+  function place(element: HTMLElement, position: THREE.Vector3, margin = 38, clamp = false) {
+    projected.copy(position).project(camera);
+    let x = (projected.x + 1) * width / 2;
+    let y = (1 - projected.y) * height / 2;
+    if (clamp && projected.z > -1 && projected.z < 1) { x = Math.min(width - margin - 8, Math.max(margin + 8, x)); y = Math.min(height - margin - 10, Math.max(margin + 26, y)); }
+    const show = projected.z > -1 && projected.z < 1 && x > margin + 7 && y > margin && x < width - margin - 7 && y < height - margin - 9;
+    element.style.visibility = show ? 'visible' : 'hidden';
+    if (show) element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -70%)`;
+    return show;
+  }
+
+  function updateOverlay() {
+    if (!frame) return;
+    const far = world.districtFar;
+    for (const [index, badge] of badges.entries()) {
+      const show = layout.assets.length > 50 && Boolean(far[index]);
+      badge.element.hidden = !show;
+      if (!show) continue;
+      let affected = 0;
+      let total = 0;
+      for (const asset of layout.assets) {
+        if (asset.deptId !== badge.district.id) continue;
+        total++;
+        const state = frame.assets.get(asset.id);
+        if ((frame.stage.damage.get(asset.id) ?? 0) > 0 || state?.restricted || state?.quarantined || state?.suspended) affected++;
+      }
+      const text = `${badge.district.label} · ${affected ? `${affected} affected` : 'healthy'}`;
+      if (text !== badge.text) {
+        badge.text = text;
+        badge.element.textContent = text;
+        badge.element.dataset.health = affected ? 'affected' : 'healthy';
+        badge.element.dataset.total = String(total);
+      }
+      point.set(badge.district.x, 1.4, badge.district.z);
+      place(badge.element, point);
+    }
+    // Labels: selected and hovered assets use the React tag, so here only affected and near assets.
+    let used = 0;
+    const wanted: { id: string; score: number }[] = [];
+    for (const asset of layout.assets) {
+      const state = frame.assets.get(asset.id);
+      const affected = (frame.stage.damage.get(asset.id) ?? 0) > 0 || state?.restricted || state?.quarantined || state?.suspended;
+      const index = layout.districts.findIndex(district => district.id === asset.deptId);
+      if (far[index] && !affected) continue;
+      const distance = Math.hypot(camera.position.x - asset.x, camera.position.y, camera.position.z - asset.z);
+      if (affected) wanted.push({ id: asset.id, score: distance - 1000 });
+      else if (distance < 15) wanted.push({ id: asset.id, score: distance });
+    }
+    wanted.sort((a, b) => a.score - b.score);
+    for (const entry of wanted) {
+      if (used >= labelLimit) break;
+      if (entry.id === frame.selected) continue;
+      const element = labels[used]!;
+      const asset = assets.get(entry.id)!;
+      const text = frame.assets.get(entry.id)?.label ?? asset.label;
+      if (element.textContent !== text) element.textContent = text;
+      if (world.anchor(entry.id, point, 0.5) && place(element, point, 30)) { element.hidden = false; used++; }
+    }
+    for (let i = used; i < labelLimit; i++) labels[i]!.hidden = true;
+  }
+
+  function present(active: ActiveReaction | null) {
+    const next = active ? `${active.reaction.kind}|${active.reaction.emote}|${active.reaction.target ?? ''}` : '';
+    if (next === reactionKey) return;
+    reactionKey = next;
+    onReaction?.(active ? { kind: active.reaction.kind, emote: active.reaction.emote, text: active.reaction.text, target: active.reaction.target, decorative: Boolean(active.reaction.decorative) } : null);
+    if (active && Number.isFinite(active.end)) wakeIn(active.end - now());
+  }
+
+  function directCamera(stamp: number) {
+    const before = director;
+    director = stepDirector(director, stamp);
+    const shot = director.current;
+    const key = shot ? `${shot.kind}:${shot.targetId}:${shot.seq ?? ''}` : '';
+    if (key !== shotKey) {
+      shotKey = key;
+      announceDirector();
+      if (shot) {
+        const asset = assets.get(shot.targetId);
+        const district = asset ? districtOf.get(asset.deptId) : undefined;
+        if (asset && district) {
+          const radius = Math.hypot(district.width, district.depth) / 2;
+          moveTo(shotPose(shot, asset, { cx: district.x, cz: district.z, radius }, overviewPose), false, SHOT_MOVE_SECONDS);
+        }
+      } else if (before.current && !director.manual && director.enabled) moveTo(overviewPose, false, SHOT_MOVE_SECONDS);
+    }
+    if (shot && reduced) wakeIn(shot.dwell - (stamp - director.startedAt));
+  }
+
+  function draw(frameTime: number) {
     raf = 0;
     if (disposed || !visible || document.hidden || suspended || !frame) return;
-    const elapsed = lastRender ? now - lastRender : 0;
+    const elapsed = lastRender ? frameTime - lastRender : 0;
     const interval = 1000 / fps;
-    const continuous = !reduced && (animate || moving || following);
-    if (now + 1 < nextRender) {
+    const directing = director.enabled && !director.manual && director.current !== null;
+    const continuous = !reduced && (animate || transition !== null || following || directing);
+    if (frameTime + 1 < nextRender) {
       schedule();
       return;
     }
     if (!renderNeeded && !continuous) return;
-    lastRender = now;
+    lastRender = frameTime;
     nextRender += interval;
-    if (nextRender <= now) nextRender = now + interval;
+    if (nextRender <= frameTime) nextRender = frameTime + interval;
     renderNeeded = false;
     const dt = Math.min(elapsed / 1000, 0.08);
-    if (!reduced && animate) timeline += dt;
-    actors.update(frame, timeline, dt, reduced || !animate);
+    const still = reduced || !animate;
+    if (!still) timeline += dt;
+    const stamp = now();
+
+    const step = brain.step(frame, stamp, dt, still);
+    const motion = still ? { ...step.motion, hop: 0, squash: 0, spin: 0, shake: 0, dash: 0, headShake: 0, lean: 0 } : step.motion;
+    present(step.active);
+    const attendId = step.active?.reaction.target ?? frame.guardian.target;
+    const attend = attendId && world.anchor(attendId, point, 0) ? { x: point.x, z: point.z, top: point.y } : null;
+    guardian.update({ pose: step.pose, motion, time: timeline, dt, reduced: still, camera, attend, state: step.state });
+    world.tick(timeline, camera, height, still);
+    actors.update(frame, timeline, still);
+    effects.tick(timeline, still);
+    directCamera(stamp);
+
     if (following) {
-      actors.guardian.getWorldPosition(target);
+      guardian.worldPosition(target);
       target.y -= 0.2;
-      destination.copy(target).addScaledVector(direction, 8.5);
-    }
-    if (moving || following) {
-      const step = reduced ? 1 : 1 - Math.exp(-dt * 7);
-      controls.target.lerp(target, step);
-      camera.position.lerp(destination, step);
-      if (camera.position.distanceToSquared(destination) < 0.001) moving = false;
+      const pose = currentPose();
+      const followPose = poseOf(target, { x: target.x + direction.x * 12.5, y: target.y + direction.y * 12.5, z: target.z + direction.z * 12.5 });
+      const blend = reduced ? 1 : 1 - Math.exp(-dt * 7);
+      applyPose({ ...arcLerp(pose, followPose, blend) });
+    } else if (transition) {
+      transition.elapsed += reduced ? transition.duration : dt;
+      const t = Math.min(1, transition.elapsed / transition.duration);
+      applyPose(arcLerp(transition.from, transition.to, easeInOut(t)));
+      if (t >= 1) transition = null;
     }
     controls.update();
 
@@ -186,8 +356,22 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
       onHover(id);
       hoverPoint = null;
     }
-    for (const label of districtMarkers) if (label.element) positionLabel(label.element, label.position);
-    if (marker) positionLabel(marker.element, marker.position);
+    // Mood eases between calm, alert and recovery from the scoped stage phase.
+    const mood = MOODS[currentMood];
+    const ease = still ? 1 : 1 - Math.exp(-dt * 2.2);
+    hemisphere.color.lerp(light ? moodTarget.setHex(0xe9fffd) : moodSky.setHex(mood.sky), ease);
+    hemisphere.groundColor.lerp(light ? moodGround.setHex(0x73858d) : moodGround.setHex(mood.ground), ease);
+    moodIntensity += (mood.intensity * (light ? 1.04 : 1) - moodIntensity) * ease;
+    hemisphere.intensity = moodIntensity;
+
+    for (const label of districtMarkers) if (label.element) place(label.element, label.position, 45);
+    if (marker) place(marker.element, marker.position, 45);
+    if (emoteElement) {
+      guardian.worldPosition(point);
+      point.y += 1.9;
+      place(emoteElement, point, 30, true);
+    }
+    updateOverlay();
     const started = performance.now();
     world.detail(camera.position.distanceTo(controls.target));
     renderer.render(scene, camera);
@@ -211,16 +395,34 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
         }
       }
     }
-    if (continuous) schedule();
+    if (continuous || transition) schedule();
   }
 
+  /** Any pointer, wheel or key input hands the camera to the viewer until they resume the director. */
   function manual() {
     following = false;
-    moving = false;
+    transition = null;
+    if (director.enabled && !director.manual) {
+      director = handOver(director);
+      shotKey = '';
+      announceDirector();
+    }
     onManualCamera();
   }
 
-  function start(event: PointerEvent) { pointerDown = { x: event.clientX, y: event.clientY }; }
+  function start(event: PointerEvent) { pointerDown = { x: event.clientX, y: event.clientY }; manual(); }
+  function wheel() { manual(); }
+  function keys(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      director = setEnabled(director, false);
+      shotKey = '';
+      transition = null;
+      announceDirector();
+      onManualCamera();
+      return;
+    }
+    manual();
+  }
   function move(event: PointerEvent) {
     if (event.buttons !== 0 || event.pointerType === 'touch') return;
     hoverPoint = { x: event.clientX, y: event.clientY };
@@ -231,6 +433,7 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
     if (pointerDown && event.button === 0 && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) < 5) {
       const id = pick(event.clientX, event.clientY);
       if (id) onSelect(id);
+      else if (guardian.hit(ray)) { brain.queue.push(uiReaction('wave', null), now()); invalidate(); }
     }
     pointerDown = null;
   }
@@ -254,16 +457,16 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
   observer.observe(canvas);
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(canvas);
-  controls.addEventListener('start', manual);
   controls.addEventListener('change', invalidate);
   controls.listenToKeyEvents(canvas);
   canvas.addEventListener('pointerdown', start);
+  canvas.addEventListener('wheel', wheel, { passive: true });
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointerleave', leave);
   canvas.addEventListener('pointercancel', leave);
   canvas.addEventListener('webglcontextlost', lost);
-  canvas.addEventListener('keydown', manual);
+  canvas.addEventListener('keydown', keys);
   document.addEventListener('visibilitychange', updateVisibility);
   resize();
 
@@ -275,33 +478,60 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
       reduced = settings.reduced;
       suspended = settings.suspended;
       if (frame !== next) {
-        if (next) world.update(next);
+        if (next) {
+          world.update(next);
+          effects.update(next);
+          currentMood = moodFor(next);
+        }
         frame = next;
       }
-      if (reduced && moving) focus(target, offset.subVectors(destination, target).length(), true);
+      if (reduced && transition) { applyPose(transition.to); transition = null; }
       if (wasSuspended !== suspended) updateVisibility();
+      invalidate();
+    },
+    /** Defender-visible reactions and director beats for the tick that just became current. */
+    react(reactions: readonly Reaction[], beats: readonly Beat[]) {
+      const stamp = now();
+      brain.queue.pushAll(reactions, stamp);
+      director = offer(director, beats, stamp);
+      announceDirector();
       invalidate();
     },
     overview,
     focus(id: string) {
-      const asset = assets.get(id);
-      if (!asset) return;
+      const pose = focusPose(id);
+      if (!pose) return;
       following = false;
-      focus(new THREE.Vector3(asset.x, 0.92, asset.z), 12.8, false);
+      moveTo(pose, false);
     },
     follow(enabled: boolean) {
       following = enabled;
       if (following && reduced) {
-        actors.guardian.getWorldPosition(target);
-        focus(target, 8.5, true);
+        guardian.worldPosition(target);
+        applyPose(poseOf(target, { x: target.x + direction.x * 12.5, y: target.y + direction.y * 12.5, z: target.z + direction.z * 12.5 }));
       }
+      invalidate();
+    },
+    resumeDirector() {
+      director = resume(director);
+      shotKey = '';
+      announceDirector();
+      invalidate();
+    },
+    setDirector(enabled: boolean) {
+      director = setEnabled(director, enabled);
+      shotKey = '';
+      if (!enabled) transition = null;
+      announceDirector();
       invalidate();
     },
     label(id: string | null, element: HTMLElement | null) {
       const asset = id ? assets.get(id) : undefined;
-      marker = element && asset ? { element, position: new THREE.Vector3(asset.x, 2.75, asset.z) } : null;
+      marker = element && asset ? { element, position: new THREE.Vector3(asset.x, (world.tops[layout.assets.indexOf(asset)] ?? 1.8) + 0.9, asset.z) } : null;
+      if (id && asset) brain.queue.push(uiReaction('glance', id, asset.label), now());
       invalidate();
     },
+    emote(element: HTMLElement | null) { emoteElement = element; invalidate(); },
     metrics() {
       const summarize = (values: number[]) => {
         const sorted = values.toSorted((a, b) => a - b);
@@ -316,18 +546,23 @@ export function createStage({ canvas, layout, quality, light, onSelect, onHover,
     dispose() {
       disposed = true;
       cancelAnimationFrame(raf);
+      clearTimeout(wake);
       observer.disconnect();
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', updateVisibility);
       canvas.removeEventListener('pointerdown', start);
+      canvas.removeEventListener('wheel', wheel);
       canvas.removeEventListener('pointermove', move);
       canvas.removeEventListener('pointerup', release);
       canvas.removeEventListener('pointerleave', leave);
       canvas.removeEventListener('pointercancel', leave);
       canvas.removeEventListener('webglcontextlost', lost);
-      canvas.removeEventListener('keydown', manual);
+      canvas.removeEventListener('keydown', keys);
       controls.dispose();
+      overlay.remove();
       actors.dispose();
+      effects.dispose();
+      guardian.dispose();
       world.dispose();
       renderer.dispose();
       // A preset or theme update reuses the same canvas and context.

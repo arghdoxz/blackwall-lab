@@ -1,19 +1,32 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GraphNode, RunView, Snapshot } from './api';
+import { Icon, assetIconFor } from './design/icons';
 import './operations-map.css';
 
-type Props = { run: RunView; snapshot: Snapshot | undefined; before: Snapshot | undefined; assetId: string | null; theme: 'light' | 'dark' | 'system'; onSelect: (id: string) => void };
+type Props = { run: RunView; snapshot: Snapshot | undefined; before: Snapshot | undefined; assetId: string | null; theme?: 'light' | 'dark' | 'system'; onSelect: (id: string) => void };
 type Asset = Snapshot['assets'][number];
 type Status = 'ok' | 'flag' | 'degraded';
 type Box = { x: number; y: number; width: number; height: number };
-type Edge = { from: string; to: string; changed: boolean; active: boolean };
+type EdgeKind = 'dep' | 'flow' | 'interrupted' | 'isolated';
+type Edge = { from: string; to: string; changed: boolean; active: boolean; kind: EdgeKind };
+/** Semantic zoom: dots when far out, compact pills mid-range, full cards with health bars up close. */
+type Mode = 'card' | 'pill' | 'dot';
+const MODE_SIZE: Record<Mode, { w: number; h: number; gx: number; gy: number; inGroup3: number; inGroup1: number }> = {
+  card: { w: 120, h: 52, gx: 128, gy: 60, inGroup3: 2, inGroup1: 6 },
+  pill: { w: 104, h: 24, gx: 110, gy: 30, inGroup3: 2, inGroup1: 7 },
+  dot: { w: 26, h: 26, gx: 32, gy: 32, inGroup3: 7, inGroup1: 24 },
+};
+const modeFor = (scale: number): Mode => scale < .5 ? 'dot' : scale < .75 ? 'pill' : 'card';
+const isolatedAsset = (asset: Asset | undefined) => !!asset && (asset.restricted || asset.quarantined || asset.suspended);
 export const ASSET_STATUS: Record<Status, { symbol: string; label: string; cls: string }> = {
   ok: { symbol: '●', label: 'Healthy', cls: 'ok' },
   flag: { symbol: '▲', label: 'Flagged', cls: 'warn' },
   degraded: { symbol: '■', label: 'Degraded', cls: 'bad' },
 };
-const CARD_W = 108;
-const CARD_H = 45;
+const CARD_W = 120;
+const CARD_H = 52;
+const WIDTH_ONE = 800;
+const WIDTH_THREE = 850;
 const EMPTY: Asset[] = [];
 
 export function assetStatus(asset: Asset, node: GraphNode | undefined): Status {
@@ -37,16 +50,12 @@ function trace(graph: Map<string, GraphNode>, id: string | null): Set<string> {
   return result;
 }
 
-export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect }: Props) {
+export function OperationsMap({ run, snapshot, before, assetId, onSelect }: Props) {
   const [department, setDepartment] = useState('');
   const [query, setQuery] = useState('');
   const [zoom, setZoom] = useState<number | null>(null);
   const [viewport, setViewport] = useState({ width: 750, height: 450 });
-  const [drawingVisible, setDrawingVisible] = useState(true);
-  const [tabVisible, setTabVisible] = useState(() => !document.hidden);
-  const [systemDark, setSystemDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   const stage = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const all = snapshot?.assets ?? EMPTY;
   const fallback = run.snapshots.at(-1);
@@ -54,6 +63,7 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
   const graph = useMemo(() => new Map(topology.map((node) => [node.id, node])), [topology]);
   const oldGraph = new Map(before?.graph?.map((node) => [node.id, node]));
   const past = new Map(before?.assets.map((asset) => [asset.id, asset]));
+  const byId = new Map(all.map((asset) => [asset.id, asset]));
   const selected = all.find((asset) => asset.id === assetId);
   const focus = trace(graph, assetId);
   const large = run.org.counts.assets > 50;
@@ -63,8 +73,6 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
   const isMatch = (asset: Asset) => `${asset.label} ${asset.id} ${asset.kind}`.toLowerCase().includes(filter);
   const departments = run.org.departments.filter((item) =>
     (filter || !activeDepartment || activeDepartment === item.id) && all.some((asset) => asset.deptId === item.id && isMatch(asset)));
-  const positions = new Map<string, Box>();
-  const groups: { id: string; name: string; count: number; changes: number; box: Box }[] = [];
   const changed = new Set(all.filter((asset) => {
     const old = past.get(asset.id);
     const node = graph.get(asset.id);
@@ -79,24 +87,38 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
   }).map(({ id }) => id));
 
   const columns = departments.length > 1 ? 3 : 1;
-  let rowBottom = 16;
-  let rowTop = rowBottom;
-  const maxWidth = columns === 1 ? 754 : 750;
-  for (const [index, item] of departments.entries()) {
-    if (index % columns === 0) rowTop = rowBottom;
-    const assets = all.filter((asset) => asset.deptId === item.id);
-    const shown = filter ? assets.filter(isMatch) : assets;
-    const columnsInGroup = columns === 1 ? 6 : 2;
-    const x = 16 + index % columns * 244;
-    const width = columns === 1 ? maxWidth - 32 : 230;
-    const height = overview ? 62 : 36 + Math.ceil(shown.length / columnsInGroup) * 57;
-    const box = { x, y: rowTop, width, height };
-    groups.push({ ...item, count: assets.length, changes: assets.filter((a) => changed.has(a.id)).length, box });
-    if (!overview) for (const [i, asset] of shown.entries()) {
-      positions.set(asset.id, { x: x + 6 + i % columnsInGroup * (columns === 1 ? 119 : 110), y: rowTop + 27 + Math.floor(i / columnsInGroup) * 57, width: CARD_W, height: CARD_H });
+  const maxWidth = columns === 1 ? WIDTH_ONE : WIDTH_THREE;
+
+  /** Places departments and assets for one zoom mode. Deterministic; no state is touched. */
+  function arrange(mode: Mode) {
+    const size = MODE_SIZE[mode];
+    const positions = new Map<string, Box>();
+    const groups: { id: string; name: string; count: number; changes: number; box: Box }[] = [];
+    let rowBottom = 16;
+    let rowTop = rowBottom;
+    for (const [index, item] of departments.entries()) {
+      if (index % columns === 0) rowTop = rowBottom;
+      const assets = all.filter((asset) => asset.deptId === item.id);
+      const shown = filter ? assets.filter(isMatch) : assets;
+      const inGroup = columns === 1 ? size.inGroup1 : size.inGroup3;
+      const x = 16 + index % columns * 278;
+      const width = columns === 1 ? maxWidth - 32 : 262;
+      const height = overview ? 62 : 36 + Math.ceil(shown.length / inGroup) * size.gy;
+      const box = { x, y: rowTop, width, height };
+      groups.push({ ...item, count: assets.length, changes: assets.filter((a) => changed.has(a.id)).length, box });
+      if (!overview) for (const [i, asset] of shown.entries()) {
+        positions.set(asset.id, { x: x + 8 + i % inGroup * size.gx, y: rowTop + 29 + Math.floor(i / inGroup) * size.gy, width: size.w, height: size.h });
+      }
+      rowBottom = Math.max(rowBottom, rowTop + height + 15);
     }
-    rowBottom = Math.max(rowBottom, rowTop + height + 15);
+    return { positions, groups, rowBottom };
   }
+  const fitLayout = arrange('card');
+  const fitHeight = Math.max(272, fitLayout.rowBottom + 95);
+  const fit = Math.min(1.22, Math.max(0.84, Math.min(viewport.width / maxWidth, viewport.height / fitHeight)));
+  const scale = zoom ?? fit;
+  const mode: Mode = overview ? 'card' : modeFor(scale);
+  const { positions, groups, rowBottom } = mode === 'card' ? fitLayout : arrange(mode);
 
   // First Contact's real dependencies lead from assets to jobs, even when it has no asset-to-asset edges.
   const jobs = selected ? run.org.jobs.filter((job) => job.deps.includes(selected.id)) : snapshot && !large && all.length <= 12 && !filter ? run.org.jobs : [];
@@ -107,13 +129,14 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
   const displayedJobs = jobs.slice(0, 6);
   const jobBoxes = displayedJobs.map((job, i) => {
     const id = `job:${job.id}`;
-    const box = { x: 16 + i * 120, y: rowBottom + 25, width: CARD_W, height: CARD_H };
+    const box = { x: 16 + i * 128, y: rowBottom + 25, width: CARD_W, height: CARD_H };
     positions.set(id, box);
     return { ...job, mapId: id, box };
   });
   const edges: Edge[] = [];
   const groupEdges = new Map<string, Edge>();
   const assetGroup = new Map(all.map((asset) => [asset.id, asset.deptId]));
+  const flowing = (id: string) => (snapshot?.traffic?.[id] ?? 0) > 0;
   for (const node of graph.values()) for (const upstream of node.upstream) {
     const changedDependency = statusChanges.has(upstream) || (node.cause !== oldGraph.get(node.id)?.cause && before !== undefined);
     if (overview) {
@@ -121,19 +144,27 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
       const to = assetGroup.get(node.id);
       if (!from || !to || from === to) continue;
       const key = `${from}/${to}`;
-      groupEdges.set(key, { from, to, changed: changedDependency || !!groupEdges.get(key)?.changed, active: false });
-    } else edges.push({ from: upstream, to: node.id, changed: changedDependency, active: focus.has(upstream) && focus.has(node.id) });
+      groupEdges.set(key, { from, to, changed: changedDependency || !!groupEdges.get(key)?.changed, active: false, kind: 'dep' });
+    } else {
+      const a = byId.get(upstream);
+      const b = byId.get(node.id);
+      const broken = graph.get(upstream)?.status === 'degraded' || node.status === 'degraded';
+      const kind: EdgeKind = isolatedAsset(a) || isolatedAsset(b) ? 'isolated' : broken ? 'interrupted' : flowing(upstream) && flowing(node.id) ? 'flow' : 'dep';
+      edges.push({ from: upstream, to: node.id, changed: changedDependency, active: focus.has(upstream) && focus.has(node.id), kind });
+    }
   }
   if (overview) {
     for (const g of groups) positions.set(g.id, g.box);
     edges.push(...groupEdges.values());
   }
-  for (const job of jobBoxes) for (const dep of job.deps) edges.push({
-    from: dep, to: job.mapId, changed: statusChanges.has(dep) || (before !== undefined && blockedJobs.has(job.id) !== priorBlocked.has(job.id)), active: dep === assetId,
-  });
+  for (const job of jobBoxes) for (const dep of job.deps) {
+    const blocked = blockedJobs.has(job.id);
+    edges.push({
+      from: dep, to: job.mapId, changed: statusChanges.has(dep) || (before !== undefined && blocked !== priorBlocked.has(job.id)), active: dep === assetId,
+      kind: blocked ? 'interrupted' : isolatedAsset(byId.get(dep)) ? 'isolated' : completedJobs.has(job.id) ? 'flow' : 'dep',
+    });
+  }
   const height = Math.max(272, rowBottom + (jobBoxes.length ? 85 : 0));
-  const fit = Math.min(1.22, Math.max(0.84, Math.min(viewport.width / maxWidth, viewport.height / height)));
-  const scale = zoom ?? fit;
   const drawnEdges = edges.filter(({ from, to }) => positions.has(from) && positions.has(to));
 
   useLayoutEffect(() => {
@@ -143,50 +174,17 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    if (!drawingVisible || !tabVisible) return;
-    const element = canvas.current;
-    const ctx = element?.getContext('2d');
-    if (!element || !ctx) return;
-    const ratio = Math.max(1, window.devicePixelRatio) * scale;
-    element.width = Math.ceil(maxWidth * ratio);
-    element.height = Math.ceil(height * ratio);
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    const dark = theme === 'dark' || (theme === 'system' && systemDark);
-    for (const edge of drawnEdges) {
-      const color = edge.changed ? (dark ? '#ffbf71' : '#9a541e') : edge.active ? (dark ? '#77e2d5' : '#12695a') : (dark ? '#7189ab' : '#62798f');
-      drawEdge(ctx, positions.get(edge.from)!, positions.get(edge.to)!, edge, color);
-    }
-  });
-  useEffect(() => {
-    const el = stage.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(([entry]) => setDrawingVisible(entry?.isIntersecting ?? true));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    const query = matchMedia('(prefers-color-scheme: dark)');
-    const update = () => setSystemDark(query.matches);
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  useEffect(() => {
-    const update = () => setTabVisible(!document.hidden);
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, []);
 
   function reset() {
     setZoom(null);
     stage.current?.scrollTo(0, 0);
   }
 
-  return <section className="opmap" aria-label="Operations map" data-testid="operations-map" data-tick={tick} data-assets={run.org.counts.assets}>
+  return <section className="opmap" aria-label="Operations map" data-testid="operations-map" data-tick={tick} data-assets={run.org.counts.assets} data-mode={mode}>
     <header className="opmap-head"><div><h2>Organization map</h2><p>{run.org.counts.assets} assets · {run.org.counts.departments} departments</p></div>
       <input type="search" placeholder="Find an asset" aria-label="Find an asset" value={query} onChange={(e) => { setQuery(e.target.value); reset(); }} />
       <div role="group" aria-label="Map zoom" className="opmap-zoom">
-        <button type="button" aria-label="Zoom out" onClick={() => setZoom(Math.max(.65, scale - .15))}>−</button>
+        <button type="button" aria-label="Zoom out" onClick={() => setZoom(Math.max(.3, scale - .15))}>−</button>
         <button type="button" onClick={reset}>Fit</button>
         <button type="button" aria-label="Zoom in" onClick={() => setZoom(Math.min(2, scale + .15))}>+</button>
       </div>
@@ -209,16 +207,25 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
             {groups.map((group) => overview
               ? <button className="opmap-group opmap-group-link" key={group.id} onClick={() => { setDepartment(group.id); reset(); }} style={position(group.box)}>{group.name}<small>{group.count} assets{group.changes > 0 && ` · ${group.changes} changed`}</small></button>
               : <div className="opmap-group" key={group.id} style={position(group.box)}><span>{group.name}</span></div>)}
-            <canvas aria-hidden="true" className="opmap-edges" ref={canvas} style={{ width: maxWidth, height }} data-changed-edges={drawnEdges.filter((edge) => edge.changed).length} />
+            <svg aria-hidden="true" className="opmap-edges" style={{ width: maxWidth, height }} width={maxWidth} height={height} data-changed-edges={drawnEdges.filter((edge) => edge.changed).length}>
+              {drawnEdges.map((edge, i) => <EdgeShape key={`${edge.from}>${edge.to}#${i}`} edge={edge} a={positions.get(edge.from)!} b={positions.get(edge.to)!} />)}
+            </svg>
             {all.map((asset) => {
               const box = overview ? undefined : positions.get(asset.id);
               if (!box) return null;
               const status = assetStatus(asset, graph.get(asset.id));
               const { symbol, label } = ASSET_STATUS[status];
-              return <button key={asset.id} type="button" data-testid={`map-node-${asset.id}`} data-status={status} data-changed={changed.has(asset.id)}
-                className={`opmap-node opmap-${status}${statusChanges.has(asset.id) ? ' opmap-changed' : ''}${focus.size && !focus.has(asset.id) ? ' opmap-dim' : ''}`}
-                style={position(box)} title={`${asset.label} · ${label}`} aria-label={`${asset.label}, ${label}`} aria-pressed={assetId === asset.id} onClick={() => onSelect(asset.id)}>
-                <strong>{asset.label}</strong><small><span aria-hidden="true">{symbol}</span> {label}</small>
+              const icon = assetIconFor(asset.kind, asset.id);
+              const kind = asset.id.startsWith('id-') ? 'identity' : asset.kind;
+              const controls = [asset.restricted && 'restricted', asset.quarantined && 'quarantined', asset.suspended && 'suspended'].filter(Boolean).join(', ');
+              return <button key={asset.id} type="button" data-testid={`map-node-${asset.id}`} data-status={status} data-changed={changed.has(asset.id)} data-kind={kind}
+                className={`opmap-node opmap-${status} opmap-kind-${kind} opmap-${mode}${statusChanges.has(asset.id) ? ' opmap-changed' : ''}${focus.size && !focus.has(asset.id) ? ' opmap-dim' : ''}`}
+                style={position(box)} title={`${asset.label} · ${label}${controls ? ` · ${controls}` : ''}`} aria-label={`${asset.label}, ${label}`} aria-pressed={assetId === asset.id} onClick={() => onSelect(asset.id)}>
+                <span className="opmap-ico" aria-hidden="true"><Icon name={icon} size={mode === 'dot' ? 14 : 15} /></span>
+                {mode !== 'dot' && <strong>{asset.label}</strong>}
+                {mode === 'card' && <small><span aria-hidden="true">{symbol}</span> {label}{controls && ` · ${controls}`}</small>}
+                {mode === 'pill' && <span className="opmap-state" aria-hidden="true">{symbol}</span>}
+                {mode === 'card' && <span className="opmap-bars" aria-hidden="true"><i className={`opmap-bar-i ${bandClass(asset.integrity)}`} style={{ width: `${asset.integrity}%` }} /><i className={`opmap-bar-a ${bandClass(asset.availability)}`} style={{ width: `${asset.availability}%` }} /></span>}
               </button>;
             })}
             {jobBoxes.length > 0 && <span className="opmap-jobs-title" style={{ top: rowBottom }}>{selected ? 'Dependent jobs' : 'Business jobs'}{jobs.length > jobBoxes.length && ` · ${jobBoxes.length} of ${jobs.length}`}</span>}
@@ -228,13 +235,20 @@ export function OperationsMap({ run, snapshot, before, assetId, theme, onSelect 
           </div>
         </div>}
     </div>
-    <footer><span className="ok">● Healthy</span><span className="warn">▲ Flagged</span><span className="bad">■ Degraded</span><span className="opmap-legend-change">Changed this tick</span><span className="muted">Arrows point to dependents</span></footer>
+    <footer><span className="ok">● Healthy</span><span className="warn">▲ Flagged</span><span className="bad">■ Degraded</span><span className="opmap-legend-change">Changed this tick</span>
+      <span className="opmap-key" data-edge="dep"><svg width="22" height="8" aria-hidden="true"><path d="M1 4h20" /></svg>Dependency</span>
+      <span className="opmap-key" data-edge="flow"><svg width="22" height="8" aria-hidden="true"><path d="M1 4h20" /></svg>Active flow</span>
+      <span className="opmap-key" data-edge="interrupted"><svg width="22" height="8" aria-hidden="true"><path d="M1 4h20" /></svg>Interrupted</span>
+      <span className="opmap-key" data-edge="isolated"><svg width="22" height="8" aria-hidden="true"><path d="M1 4h20" /></svg>Isolated</span>
+      <span className="muted">Zoom out for pills and dots · arrows point to dependents{mode !== 'card' ? ` · ${mode} view` : ''}</span></footer>
   </section>;
 }
 
+const bandClass = (v: number) => v >= 90 ? 'ok' : v >= 60 ? 'warn' : 'bad';
 function position(box: Box) { return { left: box.x, top: box.y, width: box.width, height: box.height }; }
 
-function drawEdge(ctx: CanvasRenderingContext2D, a: Box, b: Box, edge: Edge, color: string) {
+/** One dependency edge as SVG so it can carry state classes: flow animates its dash, interrupted breaks, isolated gets a fence. */
+function EdgeShape({ edge, a, b }: { edge: Edge; a: Box; b: Box }) {
   const vertical = Math.abs(a.x - b.x) < 50 || b.y > a.y + 120;
   const direction = vertical ? Math.sign(b.y - a.y) || 1 : Math.sign(b.x - a.x) || 1;
   const x1 = vertical ? a.x + a.width / 2 : a.x + (direction > 0 ? a.width : 0);
@@ -243,18 +257,15 @@ function drawEdge(ctx: CanvasRenderingContext2D, a: Box, b: Box, edge: Edge, col
   const y2 = vertical ? b.y + (direction > 0 ? 0 : b.height) : b.y + b.height / 2;
   const cx = (x1 + x2) / 2;
   const cy = (y1 + y2) / 2;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = edge.changed || edge.active ? 2 : 1;
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  if (vertical) ctx.bezierCurveTo(x1, cy, x2, cy, x2, y2);
-  else ctx.bezierCurveTo(cx, y1, cx, y2, x2, y2);
-  ctx.stroke();
-  ctx.fillStyle = ctx.strokeStyle;
-  ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  if (vertical) { ctx.lineTo(x2 - 4, y2 - direction * 8); ctx.lineTo(x2 + 4, y2 - direction * 8); }
-  else { ctx.lineTo(x2 - direction * 8, y2 - 4); ctx.lineTo(x2 - direction * 8, y2 + 4); }
-  ctx.closePath();
-  ctx.fill();
+  const curve = vertical ? `M${x1} ${y1}C${x1} ${cy} ${x2} ${cy} ${x2} ${y2}` : `M${x1} ${y1}C${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
+  const arrow = vertical
+    ? `M${x2} ${y2}L${x2 - 4} ${y2 - direction * 8}L${x2 + 4} ${y2 - direction * 8}Z`
+    : `M${x2} ${y2}L${x2 - direction * 8} ${y2 - 4}L${x2 - direction * 8} ${y2 + 4}Z`;
+  const cls = `opmap-edge opmap-edge-${edge.kind}${edge.changed ? ' opmap-edge-changed' : ''}${edge.active ? ' opmap-edge-focus' : ''}`;
+  return <g className={cls} data-kind={edge.kind}>
+    <path className="opmap-edge-line" d={curve} fill="none" />
+    <path className="opmap-edge-arrow" d={arrow} />
+    {edge.kind === 'interrupted' && <path className="opmap-edge-break" d={`M${cx - 5} ${cy - 5}L${cx + 5} ${cy + 5}M${cx + 5} ${cy - 5}L${cx - 5} ${cy + 5}`} />}
+    {edge.kind === 'isolated' && <g className="opmap-edge-fence" transform={`translate(${cx} ${cy})`}><rect x="-9" y="-7" width="18" height="14" rx="2" /><path d="M-5 -5V5M0 -5V5M5 -5V5" /></g>}
+  </g>;
 }

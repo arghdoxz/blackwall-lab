@@ -1,0 +1,64 @@
+/* Blackwall Lab design tokens. Single source of truth for CSS; palette.ts mirrors the colour and motion values
+   (a unit test keeps them in sync). Colours use light-dark() so the data-theme attribute switches them. */
+:root {
+  color-scheme: light dark;
+
+  /* Spacing: 4px scale */
+  --space-0: 2px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
+
+  /* Radii */
+  --radius-xs: 3px; --radius-sm: 5px; --radius-md: 8px; --radius-lg: 12px; --radius-pill: 999px;
+
+  /* Typography: system stacks only */
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --text-2xs: .6875rem; --text-xs: .75rem; --text-sm: .8125rem; --text-md: .875rem; --text-lg: 1rem; --text-xl: 1.25rem; --text-2xl: 1.5rem;
+  --leading-tight: 1.2; --leading-base: 1.4;
+
+  /* Motion */
+  --dur-fast: 100ms; --dur-base: 180ms; --dur-slow: 320ms; --dur-story: 640ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-in-out: cubic-bezier(.65, 0, .35, 1); --ease-spring: cubic-bezier(.34, 1.4, .64, 1);
+
+  /* Layers */
+  --z-base: 0; --z-overlay: 10; --z-dock: 20; --z-topbar: 30; --z-drawer: 40; --z-menu: 50; --z-toast: 60;
+
+  /* Surfaces */
+  --c-bg: light-dark(#EEF4F3, #0B1220);
+  --c-surface: light-dark(#FFFFFF, #142033);
+  --c-raised: light-dark(#E1EBEE, #1D2B40);
+  --c-sunken: light-dark(#E6EFEF, #09101C);
+  --c-line: light-dark(#A9BFC5, #324963);
+  --c-line-soft: light-dark(#CBDADD, #223149);
+  --c-text: light-dark(#203448, #E7EEF5);
+  --c-text-2: light-dark(#486277, #A3B8CA);
+
+  /* Semantic stage colours (VISUAL-DESIGN section 4), with contrast-tuned light variants */
+  --c-healthy: light-dark(#0E6B5A, #72DCC4);
+  --c-defense: light-dark(#1C5DBE, #6BA8FF);
+  --c-investigate: light-dark(#835600, #F1C675);
+  --c-threat: light-dark(#B0203D, #F06A85);
+  --c-adapt: light-dark(#6842BF, #B29AF2);
+
+  /* Opaque tinted fills for nodes, chips and badges (opaque so computed contrast is measurable) */
+  --c-healthy-bg: light-dark(#DBF3EE, #122E36);
+  --c-defense-bg: light-dark(#E0ECFC, #15294A);
+  --c-investigate-bg: light-dark(#FFF1D7, #372B25);
+  --c-threat-bg: light-dark(#FFE7ED, #3D2530);
+  --c-adapt-bg: light-dark(#EEE8FB, #2A2347);
+
+  /* On-colour text for solid accent buttons */
+  --c-on-accent: light-dark(#FFFFFF, #07161B);
+
+  /* Elevation */
+  --shadow-1: 0 1px 2px light-dark(#20344814, #00000066);
+  --shadow-2: 0 8px 28px light-dark(#2034482e, #00000099);
+
+  /* Legacy names used by older component CSS (kept as aliases) */
+  --bg: var(--c-bg); --panel: var(--c-surface); --panel2: var(--c-raised); --line: var(--c-line);
+  --text: var(--c-text); --muted: var(--c-text-2);
+  --ok: var(--c-healthy); --warn: var(--c-investigate); --bad: var(--c-threat); --obs: var(--c-adapt);
+  --map-surface: var(--c-surface); --map-floor: var(--c-sunken); --map-group: var(--c-raised);
+  --map-node: var(--c-healthy-bg); --map-flag: var(--c-investigate-bg); --map-harm: var(--c-threat-bg);
+}
+:root[data-theme=dark] { color-scheme: dark; }
+:root[data-theme=light] { color-scheme: light; }

@@ -53,6 +53,11 @@ async function select(expression: string, value: string) {
 }
 
 const button = (text: string) => click(label(text));
+/** The desktop shell hides pages behind the left rail; navigate before touching a page's controls. */
+async function goto(route: string) {
+  await browser!.evaluate(`location.hash = '#/${route}'`);
+  await until(`document.querySelector('.rail a[aria-current="page"]')?.getAttribute('href') === '#/${route}'`, `${route} page`);
+}
 const state = node('[data-testid="run-state"]');
 const workspace = node('[data-testid="workspace"]');
 const liveTick = `Number(${node('[data-testid="live-tick"]')}?.dataset.tick)`;
@@ -117,17 +122,19 @@ try {
   await delay(1100);
   assert.equal(await browser.evaluate<number>(liveTick), pausedAt);
 
+  await button('Events');
   await until(`!!${node('tr[data-event-type="decision_accepted"][data-event-tick="6"] button')}`, 'tick 6 action');
   await click(node('tr[data-event-type="decision_accepted"][data-event-tick="6"] button'));
   await until(`${map}?.dataset.tick === '6'`, 'selected action tick');
   if (await browser.evaluate(`${fileService}?.getAttribute('aria-pressed')`) !== 'true') await click(fileService);
   await until(`${map}?.dataset.tick === '6' && ${fileService}?.dataset.changed === 'true'`, 'historical file service changed');
   await until(`Number(${node('.opmap-edges')}?.dataset.changedEdges) > 0`, 'changed dependency edges');
+  await button('Events');
   assert.match(await browser.evaluate(`${node('[aria-label="Event detail"]')}?.textContent`), /File service/);
   await button('Evidence chat');
   await button('What was the latest decision?');
   await until(`${node('.evidence-answers')}?.textContent.includes('decision accepted')`, 'grounded chat answer');
-  await button('Inspector');
+  await button('Asset');
   await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   await browser.evaluate(`${fileService}.focus()`);
@@ -142,6 +149,7 @@ try {
   await until(`${node('.observer-banner')}?.textContent.includes('ground truth') && ${map}?.dataset.tick === '6'`, 'observer replay at the same tick');
   for (const [width, height] of [[1366, 768], [1920, 1080]] as const) await capture(width, height, 'spectator');
 
+  await goto('saves');
   await button('Branch from tick 6');
   const child = await until<string>(`${workspace}?.dataset.runId !== ${JSON.stringify(parent)} && ${workspace}?.dataset.runId`, 'new branch ID');
   await settled(6);
@@ -160,6 +168,7 @@ try {
   await button('Run to end');
   await until(`${state}?.dataset.status === 'complete' && ${state}?.dataset.activity === 'idle'`, 'branch completed');
   await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: artifacts });
+  await goto('saves');
   await button('Export run (download)');
   const exported = join(artifacts, `blackwall-run-${child}.json`);
   let record: RunRecord | undefined;
@@ -171,9 +180,11 @@ try {
   assert.equal(record.operatorEntries?.[0]?.operation.kind, 'action');
   const replay = await replayRecord(record);
   assert.ok(replay.match, replay.desync ?? undefined);
+  await goto('results');
   await until(`${node('.after-action')}?.textContent.includes('Decisions and outcomes')`, 'after-action report');
   console.log(`Seed 42 browser gate: normal work, incident, tick 6 graph deltas, pause, branch, resume, export and offline replay ${replay.actualHash.slice(0, 12)}.`);
 
+  await goto('setup');
   await select(node('#setup-defender'), 'model');
   await click(node('#setup-mock'));
   await until(`${node('#setup-mock')}?.checked`, 'mock explicitly enabled');
@@ -200,6 +211,7 @@ try {
   console.log('Delayed mock browser gate: pause acknowledged during inference, view and asset inspector remained responsive, and playback parked at tick 6.');
 
   const slowRun = await runId();
+  await goto('setup');
   await select(node('#setup-clock'), 'real-time');
   await button('Start new run');
   await until(`${workspace}?.dataset.runId !== ${JSON.stringify(slowRun)} && ${workspace}?.dataset.runId`, 'new real-time run');
@@ -210,12 +222,14 @@ try {
   await button('Begin incident');
   await until(`${node('.console-controls .status')}?.textContent.includes('Incident active')`, 'real-time incident started');
   await button('Resume');
+  await button('Events');
   await until(`${liveTick} >= 7 && document.querySelector('[data-event-type="missed_decision"]')?.textContent.includes('deadline_miss')`, 'real-time deadline miss and continued clock');
   await button('Pause');
   await until(`${state}?.dataset.activity === 'idle'`, 'real-time clock parked');
   console.log('Real-time browser gate: a delayed mock decision missed its deadline and the world advanced into the next tick.');
 
   const realTimeRun = await runId();
+  await goto('setup');
   await select(node('#setup-defender'), 'playbook');
   await select(node('#setup-clock'), 'turn');
   await click(node('#run-setup input[name="orgpreset"]:not(:checked)'));
