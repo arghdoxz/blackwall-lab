@@ -1,0 +1,91 @@
+# Blackwall Lab — files that must never be committed or shipped.
+# Rule of thumb: source, docs, brief, prompts, lockfile and *.example.* configs are tracked;
+# anything machine-specific, secret, generated or experimental is not.
+
+# --- Credentials and secrets ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.secret
+*.secrets
+secrets/
+credentials*.json
+*.credentials
+*api-key*
+*apikey*
+*token*.json
+.npmrc
+
+# --- Private / machine-local configuration ---
+config/*
+!config/*.example.json
+!config/README.md
+*.local.json
+*.local.*
+.claude/settings.local.json
+.impeccable/
+
+# --- Dependencies ---
+node_modules/
+.pnpm-store/
+.yarn/
+
+# --- Build output ---
+dist/
+dist-electron/
+out/
+release/
+build/
+*.tsbuildinfo
+.vite/
+coverage/
+
+# --- Experiment data, run records and databases ---
+runs/
+data/
+experiments/
+snapshots/
+exports/
+reports/generated/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# --- Model weights and large binary artifacts (never ship) ---
+models/
+*.gguf
+*.basalt
+*.safetensors
+*.bin
+*.onnx
+*.pt
+*.pth
+*.ckpt
+
+# --- Logs, temp and caches ---
+*.log
+logs/
+tmp/
+temp/
+.cache/
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# --- OS / editor noise ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/

@@ -1,0 +1,27 @@
+# Implementation sequence
+Each phase must include working code, executable tests, a runnable checkpoint, documentation and a handover. Don't defer broken tests. Verify results and log evidence. Keep later work compatible.
+
+## 01 | Discovery and first playable model loop
+Inspect C:\Programming\Basalt-Ada\run-basalt-qwen4.bat read-only, then only referenced launch scripts, relevant configuration and docs in that directory. Infer how the current process is launched, API shape, bind address, port, served ID, context, output restrictions and auth requirement. Don't run the launcher, modify Basalt, read secrets, enumerate unrelated processes, scan ports or stop services. Keep personal details in ignored local config. When confirmed local, probe the specific documented model list or health route and one bounded synthetic decision. If unknown, provide manual setup and actionable diagnostics.
+Create the core, launcher, minimal web UI and CLI now. Implement First Contact seed 42 with ordinary work, failed restriction, visible verification, an alternate response and a clean recovery option. Show a second incident involving an independent session. Include playbook, adaptive rules and actual local model modes from day one. Local API adapter with schema checks and bounded retry. Render the real decision timeline and final job counts. Test deterministic replay, failure then recovery, model unavailable, malformed reply, stale action and observer leakage. Run the demo against Basalt if reachable and label mock-only evidence. Record exact start/test commands. Gate: user can compare rules with real local decisions when configured.
+
+## 02 | Living organization
+Build the seeded generator, persistent state, individual staff, background jobs and dependency graph in SPEC. Add curated and generated startup options, save/load and snapshot branching. Implement disposable fixture validation or explicitly mark blocked if isolation fails. Test identical state hashes, changed seeds, dependency outages, restore, persistence after restart, invalid imports and isolated fixture cleanup. Gate: normal activity is visible before Begin Incident.
+
+## 03 | Autonomous simulated opposition
+Implement all numerical card families, independent and coordinated actors, difficulty, budgets and repeatable scenarios. Add replayable fixed traces and an adaptive opponent whose next abstract choice changes with feedback. Include noise, missing evidence, false confirmations, failed control and simultaneous stress. Test finite budgets, no hidden truth in observations, no operational interfaces and behavior differences under counterfactual feedback. Gate: unattended episodes finish with measurable outcomes.
+
+## 04 | Defender and provider harness
+Implement remaining architectures, strict visibility modes, memory layers, validated lesson experiments, role routing, optional model card selection, API provider settings, cost ceilings and secret redaction. Verify with fake servers, actual Basalt if available and no paid traffic. Test one-model serialization, identical allowed actions, forbidden operations, current-only context, stale decisions, cancellation, model outage and memory isolation. Gate: show what each role actually saw, chose and achieved.
+
+## 05 | Interactive operations console
+Implement full 2D, time controls, spectator and operator layouts, chat, interventions, all inspectors, run setup and after-action replay. Gate: browser automation launches seed 42, starts incident, selects an event, verifies graph changes, pauses, branches, resumes and exports. Check 1366x768 and 1920x1080 screenshots for clipping, contrast and unreadable labels. Verify slow inference does not block controls.
+
+## 06 | Cinematic 3D
+Build the original guardian, miniature organization, dome, stable camera, selection, transitions, quality tiers and WebGL fallback. Make the first ten minutes understandable with live work, threat changes, decision and verified impact. Gate: same selection and state in 2D and 3D, screenshots before/during/after, reduced motion, no-WebGL test, measure frame time and memory for each preset. Disable costly rendering during unattended experiments.
+
+## 07 | Research bench
+Implement all scoring and comparison requirements. Add version registry, paired seed sweeps, cumulative time/token/request budgets, crash-safe checkpointed queue, stop/resume, held-out splits, reproducible reports and history charts. Gate: run at least 20 cheap paired baseline seeds, interrupt and resume without duplicates, test no-op and shutdown degeneracy, show failed predictions and invalid model runs honestly. Use only a short local model smoke run automatically. Leave overnight execution user-triggered.
+
+## 08 | Windows release
+Finish START-LAB.bat and a Windows desktop build with isolated sandboxed renderer, context isolation, no Node integration in UI, narrow IPC, navigation restrictions and clean shutdown. Include browser mode, clean settings wizard, demo without inference, local provider test and optional cloud. Verify a clean installation from a path containing spaces, packaging, reopening saves, offline baseline, malformed config recovery and all earlier gates. No private paths, keys, model weights or saved runs in distribution. Provide portable artifact or installer and document unsigned status. Create RUNBOOK.md, troubleshooting, architecture, demo script and release manifest. List any unverified platform tests and keep release provisional until passed.
