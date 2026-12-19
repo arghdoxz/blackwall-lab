@@ -15,7 +15,7 @@ const threatKinds = {
  * Population: inhabitants tied to real staff and job state, packets only on edges whose projected state is 'active',
  * ambient motes (monochrome, tiny, non-directional) and, in the observer view only, privileged creature silhouettes.
  */
-export function createActors(scene: THREE.Scene, layout: SceneLayout, quality: Quality, paths: ReadonlyMap<string, HighwayPath>) {
+export function createActors(scene: THREE.Scene, layout: SceneLayout, quality: Quality, paths: ReadonlyMap<string, HighwayPath>, bundledPaths: ReadonlyMap<string, { path: HighwayPath; reversed: boolean }> = new Map()) {
   const group = new THREE.Group();
   scene.add(group);
   const assets = new Map(layout.assets.map((asset) => [asset.id, asset]));
@@ -77,7 +77,8 @@ export function createActors(scene: THREE.Scene, layout: SceneLayout, quality: Q
     mesh.setMatrixAt(i, transform.matrix);
   }
 
-  function update(frame: SceneFrame, time: number, reduced: boolean) {
+  /** `bundled` is true while the world draws one ribbon per district pair; packets then ride that visible ribbon. */
+  function update(frame: SceneFrame, time: number, reduced: boolean, bundled = false) {
     const t = reduced ? 0 : time;
     if (frame !== lastFrame) {
       const active = layout.edges.flatMap(({ from, to }, index) => frame.edges.get(`${from}|${to}`) === 'active' && paths.get(`${from}|${to}`)
@@ -144,14 +145,16 @@ export function createActors(scene: THREE.Scene, layout: SceneLayout, quality: Q
     bodies.count = heads.count = n;
 
     for (const [i, { path, phase }] of flowing.entries()) {
-      const u = (phase + t * 0.38) % 1;
-      pointOn(path, u, point);
+      let u = (phase + t * 0.38) % 1;
+      const ribbon = bundled && path.crossing ? bundledPaths.get(path.key) : undefined;
+      if (ribbon) { if (ribbon.reversed) u = 1 - u; pointOn(ribbon.path, u, point); } else pointOn(path, u, point);
       put(packets, i, point.x, point.y + 0.14, point.z, 1, 0.8, 1, u * 5);
     }
     packets.count = flowing.length;
     for (const [i, { path, slot }] of stalled.entries()) {
       // Work that cannot cross an interrupted highway queues up at its start.
-      pointOn(path, 0.1 + slot * 0.05, point);
+      const ribbon = bundled && path.crossing ? bundledPaths.get(path.key) : undefined;
+      if (ribbon) pointOn(ribbon.path, ribbon.reversed ? 0.9 - slot * 0.05 : 0.1 + slot * 0.05, point); else pointOn(path, 0.1 + slot * 0.05, point);
       put(queued, i, point.x + (slot - 1) * 0.04, point.y + 0.12 + slot * 0.16, point.z, 1, 1, 1, slot * 0.7 + 0.2);
     }
     queued.count = stalled.length;

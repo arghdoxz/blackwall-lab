@@ -70,6 +70,16 @@ async function capture(width: number, height: number, layout: string) {
   await browser!.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await browser!.evaluate('window.scrollTo(0,0)');
   await delay(130);
+  if (layout === 'spectator') {
+    const sb = await browser!.evaluate<{ horizontal: boolean; boardBottom: number; vertical: boolean }>(`(() => ({
+      horizontal: document.documentElement.scrollWidth > innerWidth, vertical: document.documentElement.scrollHeight > innerHeight,
+      boardBottom: document.querySelector('[data-testid="storyboard"]').getBoundingClientRect().bottom }))()`);
+    assert.equal(sb.horizontal || sb.vertical, false, `spectator ${width} scrolls the page`);
+    assert.ok(sb.boardBottom <= height, `spectator ${width} clips the storyboard`);
+    const { data } = await browser!.send('Page.captureScreenshot', { format: 'png' }) as { data: string };
+    await writeFile(join(artifacts, `${layout}-${width}x${height}.png`), Buffer.from(data, 'base64'));
+    return;
+  }
   const geometry = await browser!.evaluate<{ horizontal: boolean; mapBottom: number; replayBottom: number; font: number; hiddenLabels: number; contrast: number }>(`(() => {
     const stage = document.querySelector('.opmap-stage');
     const labels = Array.from(document.querySelectorAll('.opmap-node strong'));
@@ -146,7 +156,7 @@ try {
   await select(node('.top nav select'), 'dark');
   await button('Spectator');
   await button('Observer view');
-  await until(`${node('.observer-banner')}?.textContent.includes('ground truth') && ${map}?.dataset.tick === '6'`, 'observer replay at the same tick');
+  await until(`${node('.observer-banner')}?.textContent.includes('ground truth') && ${node('[data-testid="storyboard"]')}?.dataset.tick === '6'`, 'observer replay at the same tick');
   for (const [width, height] of [[1366, 768], [1920, 1080]] as const) await capture(width, height, 'spectator');
 
   await goto('saves');

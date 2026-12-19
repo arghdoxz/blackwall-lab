@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createActors } from './actors';
 import { createDirector, handOver, offer, resume, setEnabled, shotPose, step as stepDirector, type Beat, type DirectorState } from './director';
 import { createEffects, moodFor } from './effects';
-import { arcLerp, boundsOf, cornersOf, easeInOut, frameBox, poseOf, positionOf, type CameraPose } from './framing';
+import { NO_INSETS, arcLerp, boundsOf, cornersOf, easeInOut, frameBox, insetView, poseOf, positionOf, type CameraPose, type Insets } from './framing';
 import { createBrain, createGuardian } from './guardian';
 import { MOODS, type MoodName } from './palette';
 import type { Quality, SceneFrame, SceneLayout } from './projection';
@@ -57,9 +57,9 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
   controls.maxDistance = layout.radius * 8 + 40;
   controls.maxPolarAngle = Math.PI * 0.48;
   const world = createWorld(scene, layout, quality, light);
-  const actors = createActors(scene, layout, quality, world.paths);
+  const actors = createActors(scene, layout, quality, world.paths, world.bundledPaths);
   const effects = createEffects(scene, layout, quality, light, world.anchor);
-  const guardian = createGuardian(scene, layout, quality);
+  const guardian = createGuardian(scene, layout, quality, light);
   const brain = createBrain();
   const meter = canvas.dataset;
   meter.frames = '0';
@@ -127,6 +127,7 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
   let director: DirectorState = createDirector(directorEnabled);
   let shotKey = '';
   let reactionKey = '';
+  let insets: Insets = NO_INSETS;
   let overviewPose: CameraPose = poseOf({ x: 0, y: 0.35, z: 0 }, { x: 14, y: 14, z: 18 });
   let currentMood: MoodName = 'calm';
   const moodSky = new THREE.Color(MOODS.calm.sky);
@@ -138,7 +139,8 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
 
   const currentPose = () => poseOf(controls.target, camera.position);
   function computeOverview() {
-    const fit = frameBox(corners, { x: 0, y: 0.35, z: 0 }, direction, camera.fov, camera.aspect, 0.95);
+    const view = insetView(width, height, camera.fov, insets);
+    const fit = frameBox(corners, { x: 0, y: 0.35, z: 0 }, direction, view.fov, view.aspect, 0.95);
     overviewPose = poseOf(fit.target, { x: fit.target.x + direction.x * fit.distance, y: fit.target.y + direction.y * fit.distance, z: fit.target.z + direction.z * fit.distance });
     controls.maxDistance = Math.max(layout.radius * 8 + 40, overviewPose.radius * 1.9);
   }
@@ -170,10 +172,30 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
     return poseOf(at, { x: at.x + direction.x * distance, y: at.y + direction.y * distance, z: at.z + direction.z * distance });
   }
 
+  /** Follow framing: the guardian and the asset it attends to, plus their neighbourhood. */
+  function followPoseFor(attend: { x: number; z: number; top: number } | null): CameraPose {
+    guardian.worldPosition(target);
+    let separation = 0;
+    if (attend) {
+      separation = Math.hypot(attend.x - target.x, attend.z - target.z);
+      target.set((target.x + attend.x) / 2, (target.y + attend.top) / 2 - 0.5, (target.z + attend.z) / 2);
+    } else target.y -= 0.9;
+    const radius = Math.min(40, Math.max(15.5, 8 + separation * 1.6));
+    return poseOf(target, { x: target.x + direction.x * radius, y: target.y + direction.y * radius, z: target.z + direction.z * radius });
+  }
+
   function sizeRenderer() {
     const deviceDensity = Math.max(devicePixelRatio || 1, quality === 'cinematic' ? 1.2 : 1);
     renderer.setPixelRatio(Math.min(deviceDensity, pixelDensity[quality]) * density);
     renderer.setSize(width, height, false);
+  }
+
+  /** Shift the projection so the camera's centre is the centre of the free (un-overlaid) area. */
+  function applyView() {
+    const view = insetView(width, height, camera.fov, insets);
+    if (view.shiftX === 0 && view.shiftY === 0) camera.clearViewOffset();
+    else camera.setViewOffset(width, height, -view.shiftX, -view.shiftY, width, height);
+    camera.updateProjectionMatrix();
   }
 
   function resize() {
@@ -182,7 +204,7 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
     width = Math.round(rect.width);
     height = Math.round(rect.height);
     camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    applyView();
     sizeRenderer();
     const wasOverview = !cameraReady || currentPose().radius >= overviewPose.radius * 0.97;
     computeOverview();
@@ -225,11 +247,14 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
     return show;
   }
 
+  /** Summary badges appear for large organizations once a district no longer fills the view. */
+  const badgeActive = (index: number) => layout.assets.length > 50 && Boolean(world.districtBadge[index]);
+
   function updateOverlay() {
     if (!frame) return;
     const far = world.districtFar;
     for (const [index, badge] of badges.entries()) {
-      const show = layout.assets.length > 50 && Boolean(far[index]);
+      const show = badgeActive(index);
       badge.element.hidden = !show;
       if (!show) continue;
       let affected = 0;
@@ -240,14 +265,15 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
         const state = frame.assets.get(asset.id);
         if ((frame.stage.damage.get(asset.id) ?? 0) > 0 || state?.restricted || state?.quarantined || state?.suspended) affected++;
       }
-      const text = `${badge.district.label} · ${affected ? `${affected} affected` : 'healthy'}`;
+      const text = `${badge.district.label} · ${affected ? `${affected} of ${total} affected` : `healthy · ${total}`}`;
       if (text !== badge.text) {
         badge.text = text;
         badge.element.textContent = text;
         badge.element.dataset.health = affected ? 'affected' : 'healthy';
         badge.element.dataset.total = String(total);
+        badge.element.dataset.affected = String(affected);
       }
-      point.set(badge.district.x, 1.4, badge.district.z);
+      point.set(badge.district.x, 1.4, badge.district.z + badge.district.depth * 0.18);
       place(badge.element, point);
     }
     // Labels: selected and hovered assets use the React tag, so here only affected and near assets.
@@ -329,19 +355,17 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
     present(step.active);
     const attendId = step.active?.reaction.target ?? frame.guardian.target;
     const attend = attendId && world.anchor(attendId, point, 0) ? { x: point.x, z: point.z, top: point.y } : null;
-    guardian.update({ pose: step.pose, motion, time: timeline, dt, reduced: still, camera, attend, state: step.state });
+    guardian.update({ pose: step.pose, motion, time: timeline, dt, reduced: still, camera, attend, state: step.state, viewportHeight: height,
+      reactionKind: step.active && !step.active.reaction.decorative ? step.active.reaction.kind : null, reactionPhase: step.active?.phase ?? 0 });
     world.tick(timeline, camera, height, still);
-    actors.update(frame, timeline, still);
-    effects.tick(timeline, still);
+    actors.update(frame, timeline, still, world.bundled);
+    effects.tick(timeline, still, camera.position.distanceTo(controls.target));
     directCamera(stamp);
 
     if (following) {
-      guardian.worldPosition(target);
-      target.y -= 0.2;
       const pose = currentPose();
-      const followPose = poseOf(target, { x: target.x + direction.x * 12.5, y: target.y + direction.y * 12.5, z: target.z + direction.z * 12.5 });
-      const blend = reduced ? 1 : 1 - Math.exp(-dt * 7);
-      applyPose({ ...arcLerp(pose, followPose, blend) });
+      const blend = reduced ? 1 : 1 - Math.exp(-dt * 4);
+      applyPose({ ...arcLerp(pose, followPoseFor(attend), blend) });
     } else if (transition) {
       transition.elapsed += reduced ? transition.duration : dt;
       const t = Math.min(1, transition.elapsed / transition.duration);
@@ -364,11 +388,16 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
     moodIntensity += (mood.intensity * (light ? 1.04 : 1) - moodIntensity) * ease;
     hemisphere.intensity = moodIntensity;
 
-    for (const label of districtMarkers) if (label.element) place(label.element, label.position, 45);
+    for (const [index, label] of districtMarkers.entries()) {
+      if (!label.element) continue;
+      // The district name is part of its summary badge when one is showing.
+      if (badgeActive(index)) label.element.style.visibility = 'hidden';
+      else place(label.element, label.position, 45);
+    }
     if (marker) place(marker.element, marker.position, 45);
     if (emoteElement) {
       guardian.worldPosition(point);
-      point.y += 1.9;
+      point.y += 1.5;
       place(emoteElement, point, 30, true);
     }
     updateOverlay();
@@ -471,6 +500,16 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
   resize();
 
   return {
+    setInsets(next: Insets) {
+      if (next.top === insets.top && next.left === insets.left && next.right === insets.right && next.bottom === insets.bottom) return;
+      insets = { ...next };
+      if (!cameraReady) return;
+      const wasOverview = currentPose().radius >= overviewPose.radius * 0.97;
+      applyView();
+      computeOverview();
+      if (wasOverview && !director.current) applyPose(overviewPose);
+      invalidate();
+    },
     update(next: SceneFrame | null, settings: { fps: number; reduced: boolean; animate: boolean; suspended: boolean }) {
       const wasSuspended = suspended;
       fps = settings.fps;
@@ -506,10 +545,7 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
     },
     follow(enabled: boolean) {
       following = enabled;
-      if (following && reduced) {
-        guardian.worldPosition(target);
-        applyPose(poseOf(target, { x: target.x + direction.x * 12.5, y: target.y + direction.y * 12.5, z: target.z + direction.z * 12.5 }));
-      }
+      if (following && reduced) applyPose(followPoseFor(frame?.guardian.target && world.anchor(frame.guardian.target, point, 0) ? { x: point.x, z: point.z, top: point.y } : null));
       invalidate();
     },
     resumeDirector() {

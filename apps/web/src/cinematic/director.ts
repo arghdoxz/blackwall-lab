@@ -51,6 +51,8 @@ export interface DirectorState {
 }
 export const createDirector = (enabled = true): DirectorState => ({ enabled, manual: false, current: null, startedAt: 0, queue: [] });
 export const QUEUE_LIMIT = 4;
+/** A running shot is held at least this long before a higher priority beat may cut in. */
+export const MIN_CUT_DWELL = 2;
 export const QUEUE_PATIENCE = 8;
 
 export function offer(state: DirectorState, beats: readonly Beat[], now: number): DirectorState {
@@ -60,10 +62,13 @@ export function offer(state: DirectorState, beats: readonly Beat[], now: number)
   for (const beat of beats) {
     const rule = SHOT_RULES[beat.kind];
     const shot: Shot = { ...beat, priority: rule.priority, dwell: rule.dwell, offeredAt: now };
-    if (!current || (shot.priority > current.priority && now - startedAt >= Math.min(current.dwell, 1.2))) {
+    // The camera is already on this asset: re-cutting to a different angle of the same target would only disorient.
+    if (current && current.targetId === shot.targetId && shot.priority <= current.priority) continue;
+    if (!current || (shot.priority > current.priority && now - startedAt >= Math.min(current.dwell, MIN_CUT_DWELL))) {
       if (current) queue.unshift(current);
       current = shot; startedAt = now;
-    } else if (!queue.some((q) => q.kind === shot.kind && q.targetId === shot.targetId)) queue.push(shot);
+      queue = queue.filter((q) => q.targetId !== shot.targetId);
+    } else if (!queue.some((q) => q.targetId === shot.targetId && q.priority >= shot.priority)) queue.push(shot);
   }
   queue = queue.filter((q) => q !== current).sort((a, b) => b.priority - a.priority).slice(0, QUEUE_LIMIT);
   return { ...state, current, startedAt, queue };

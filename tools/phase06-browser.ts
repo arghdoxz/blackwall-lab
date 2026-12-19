@@ -215,12 +215,15 @@ try {
   await screenshot('10-asset-closeup', 1920, 1080);
   const center = await browser.evaluate<{ x: number; y: number }>(`(() => {
     const rect = ${canvas}.getBoundingClientRect();
-    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const inset = JSON.parse(${canvas}.dataset.insets ?? '{"top":0,"right":0,"bottom":0,"left":0}');
+    return { x: rect.x + inset.left + (rect.width - inset.left - inset.right) / 2, y: rect.y + inset.top + (rect.height - inset.top - inset.bottom) / 2 };
   })()`);
   await browser.send('Input.dispatchMouseEvent', { ...center, type: 'mousePressed', button: 'left', clickCount: 1 });
   await browser.send('Input.dispatchMouseEvent', { ...center, type: 'mouseReleased', button: 'left', clickCount: 1 });
+  await delay(500);
   await until(`${readScene}?.asset === ''`, 'camera-focused asset can be picked with the pointer');
   await value('[aria-label="Select 3D asset"]', 'file-svc');
+  await button('Operator');
   await button('2D map');
   await until(`${node('[data-testid="map-node-file-svc"]')}?.getAttribute('aria-pressed') === 'true'`, 'selection shared with 2D');
   await click(node('[data-testid="map-node-id-core"]'));

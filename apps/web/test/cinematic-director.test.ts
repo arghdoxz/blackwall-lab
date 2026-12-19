@@ -36,8 +36,22 @@ describe('director scheduling', () => {
     let s = offer(createDirector(), [beat('anomaly')], 0);
     s = offer(s, [beat('restoration', 'b')], 0.5);
     expect(s.current?.kind).toBe('anomaly');
-    s = offer(s, [beat('restoration', 'b')], 1.5);
+    s = offer(s, [beat('restoration', 'b')], 2.1);
     expect(s.current?.kind).toBe('restoration');
+  });
+  it('does not re-cut to a different angle of the asset it already frames, nor queue duplicates per asset', () => {
+    let s = offer(createDirector(), [beat('anomaly')], 0);
+    s = offer(s, [{ kind: 'anomaly', targetId: 'a', tick: 2, seq: 9 }], 0.5);
+    expect(s.current).toMatchObject({ kind: 'anomaly', targetId: 'a' });
+    expect(s.queue).toHaveLength(0);
+    s = offer(s, [beat('anomaly', 'b'), beat('anomaly', 'b')], 1);
+    expect(s.queue.map((q) => q.targetId)).toEqual(['b']);
+  });
+  it('only ever targets ids the caller marks visible, so hidden assets cannot be framed', () => {
+    const hidden = [ev(1, 3, 'evidence', { targetId: 'secret' }), ev(2, 3, 'restore_completed', { targetId: 'secret' })];
+    expect(beatsForTick(hidden, 3, visible)).toEqual([]);
+    const shown = beatsForTick([ev(1, 3, 'restore_completed', { targetId: 'b' })], 3, visible);
+    expect(shown.every((b) => visible(b.targetId))).toBe(true);
   });
   it('hands control to manual and resumes, and ignores beats while disabled', () => {
     let s = offer(createDirector(), [beat('anomaly')], 0);

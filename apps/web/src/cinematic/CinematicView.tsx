@@ -1,6 +1,8 @@
 ﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RunView, Snapshot, TimelineEvent } from '../api';
+import type { GuardianEmote, GuardianGlyphState } from '../design/GuardianGlyph';
 import { beatsForTick } from './director';
+import { deriveGuardianState } from './guardianState';
 import { makeLayout, projectScene, type Quality, type SceneLayout } from './projection';
 import { reactionsForTick } from './reactions';
 import { createStage, QUALITY_FPS, type DirectorView, type ReactionView } from './stage';
@@ -21,6 +23,17 @@ interface Props {
   directorDefault?: boolean;
   /** Let the stage fill the available height instead of the fixed clamp. */
   fill?: boolean;
+  /** Spectator layout: no toolbar or footer rows; camera controls and story overlays float over the stage. */
+  spectator?: boolean;
+  renderOverlay?: (context: SpectatorContext) => ReactNode;
+}
+
+/** What the spectator overlay needs from the 3D view: the guardian pose, its emote, and the camera controls to place. */
+export interface SpectatorContext {
+  glyph: GuardianGlyphState;
+  emote: GuardianEmote | undefined;
+  camera: ReactNode;
+  pick: ReactNode;
 }
 
 const presets: Quality[] = ['minimal', 'balanced', 'cinematic'];
@@ -29,7 +42,7 @@ type Stage = ReturnType<typeof createStage>;
 type SceneLayoutAsset = SceneLayout['assets'][number];
 
 export default function CinematicView(props: Props) {
-  const { run, snapshot, before, selected, event, live, animate, theme, onSelect, fallback, directorDefault = false, fill = false } = props;
+  const { run, snapshot, before, selected, event, live, animate, theme, onSelect, fallback, directorDefault = false, fill = false, spectator = false, renderOverlay } = props;
   const [quality, setQuality] = useState<Quality>(() => {
     const saved = localStorage.getItem('blackwall-graphics');
     return presets.find(item => item === saved) ?? 'balanced';
@@ -114,6 +127,34 @@ export default function CinematicView(props: Props) {
     }
   }, [layout, quality, light, failure]);
 
+  // Spectator overlays hide part of the canvas: tell the camera which area is free so the org is centred and fills it.
+  useEffect(() => {
+    const node = canvas.current;
+    const host = node?.parentElement;
+    if (!node || !host || !spectator) { if (node) delete node.dataset.insets; stage.current?.setInsets({ top: 0, right: 0, bottom: 0, left: 0 }); return; }
+    const measure = () => {
+      const area = host.getBoundingClientRect();
+      const rect = (selector: string) => host.querySelector(selector)?.getBoundingClientRect();
+      const ribbon = rect('.sp-ribbon'), tl = rect('.sp-tl'), tr = rect('.sp-tr'), narration = rect('.sp-narration');
+      const top = Math.max(ribbon ? ribbon.bottom - area.top : 0, tr ? tr.bottom - area.top : 0);
+      const left = tl ? Math.max(0, tl.right - area.left) : 0;
+      // The narration card only covers the lower-left corner, which a diamond-shaped layout leaves empty; reserve half its height.
+      const bottom = narration ? Math.max(0, area.bottom - narration.top) * 0.5 : 0;
+      const next = { top: top ? top + 8 : 0, left: left ? left + 8 : 0, right: 8, bottom };
+      node.dataset.insets = JSON.stringify(next);
+      stage.current?.setInsets(next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    host.querySelectorAll('.sp-ribbon, .sp-tl, .sp-tr, .sp-narration').forEach(el => observer.observe(el));
+    // Overlays appear and disappear (presentation mode, replay chips): re-measure on structural changes.
+    let queued = 0;
+    const mutations = new MutationObserver(() => { cancelAnimationFrame(queued); queued = requestAnimationFrame(measure); });
+    mutations.observe(host, { childList: true, subtree: true });
+    return () => { cancelAnimationFrame(queued); observer.disconnect(); mutations.disconnect(); };
+  }, [spectator, layout, quality, light, failure]);
+
   useEffect(() => {
     stage.current?.update(frame, { fps: Math.min(fps, QUALITY_FPS[quality]), reduced, animate, suspended: fastRun || !frame });
   }, [frame, failure, fps, quality, light, reduced, animate, fastRun]);
@@ -173,80 +214,94 @@ export default function CinematicView(props: Props) {
   const focus = () => {
     if (!selected) return;
     setFollowing(false);
+    if (spectator && director) { setDirector(false); setTimeout(() => stage.current?.focus(selected), 0); return; }
     stage.current?.focus(selected);
   };
   const reset = () => {
     setFollowing(false);
     stage.current?.overview();
   };
-  return <section className={`cinematic panel${fill ? ' fill' : ''}`} data-testid="cinematic-view" data-tick={snapshot?.tick}
+  const settings = <details className="cinematic-settings">
+    <summary>Graphics</summary>
+    <div className="cinematic-settings-body">
+      <label>Quality<select value={quality} onChange={change => {
+        const value = change.target.value as Quality;
+        setQuality(value);
+        setMetrics(null);
+        localStorage.setItem('blackwall-graphics', value);
+      }}>{presets.map(value => <option value={value} key={value}>{value[0]!.toUpperCase() + value.slice(1)}</option>)}</select></label>
+      <label>Frame cap<select value={fps} onChange={change => {
+        const value = Number(change.target.value);
+        setFps(value);
+        localStorage.setItem('blackwall-fps', String(value));
+      }}>{rateLimits.map(value => <option value={value} key={value}>{value} FPS</option>)}</select></label>
+      <label>Motion<select value={motion} onChange={change => {
+        setMotion(change.target.value);
+        localStorage.setItem('blackwall-motion', change.target.value);
+      }}><option value="system">System</option><option value="reduce">Reduced</option><option value="full">Full</option></select></label>
+      {!spectator && <label><input type="checkbox" checked={director} onChange={change => {
+        setDirector(change.target.checked);
+        localStorage.setItem('blackwall-director', String(change.target.checked));
+      }} /> Camera director</label>}
+      <label><input type="checkbox" checked={autoCamera} onChange={change => {
+        setAutoCamera(change.target.checked);
+        localStorage.setItem('blackwall-event-framing', String(change.target.checked));
+      }} /> Event framing</label>
+      <button onClick={() => setMetrics(stage.current?.metrics() ?? null)}>Read render metrics</button>
+      {metrics && <output className="cinematic-metrics" data-metrics={JSON.stringify(metrics)}>
+        {metrics.samples} samples · p95 frame {metrics.intervalMs.p95?.toFixed(1) ?? '—'} ms · {metrics.calls} draw calls
+      </output>}
+    </div>
+  </details>;
+  const cameraButtons = <>
+    <button type="button" onClick={reset}>Overview</button>
+    <button type="button" onClick={focus} disabled={!selected}>Focus asset</button>
+    <button type="button" onClick={() => { const next = !following; if (spectator && next && director) { setDirector(false); setTimeout(() => setFollowing(true), 0); return; } setFollowing(next); }} aria-pressed={following}>Follow guardian</button>
+    {spectator && <button type="button" aria-pressed={director} title="Let the camera follow the story" onClick={() => {
+      const next = !director;
+      setDirector(next);
+      localStorage.setItem('blackwall-director', String(next));
+    }}>Director</button>}
+    {director && directorView.manual && <button type="button" className="cinematic-resume" onClick={() => { setFollowing(false); stage.current?.resumeDirector(); }}>Resume director</button>}
+    {settings}
+  </>;
+  const pickAsset = (className?: string) => <select className={className} aria-label="Select 3D asset" value={selected ?? ''} onChange={change => {
+    if (change.target.value) onSelect(change.target.value);
+    else if (selected) onSelect(selected);
+  }}><option value="">{spectator ? 'Pick an asset' : 'Choose an asset'}</option>
+    {layout.districts.map(district => <optgroup key={district.id} label={district.label}>
+      {optionsByDistrict.get(district.id)?.map(asset => <option key={asset.id} value={asset.id}>{asset.label}</option>)}
+    </optgroup>)}
+  </select>;
+  const rawGuardian = frame ? deriveGuardianState({ state: frame.guardian.state, cause: frame.guardian.cause, frozen: frame.signals.frozen,
+    complete: frame.signals.complete, pendingVerification: frame.signals.pendingVerification }) : 'monitoring';
+  const glyph: GuardianGlyphState = rawGuardian === 'observing' ? 'investigating' : rawGuardian === 'awaitingVerification' ? 'verifying' : rawGuardian;
+  const emoteGlyph = reaction?.emote ? reaction.emote as GuardianEmote : undefined;
+  return <section className={`cinematic panel${fill || spectator ? ' fill' : ''}${spectator ? ' spectator-stage' : ''}`} data-testid="cinematic-view" data-tick={snapshot?.tick}
     data-guardian={frame?.guardian.state} data-reaction={reaction?.kind ?? ''} data-emote={reaction?.emote ?? ''} data-director={directorView.enabled ? (directorView.manual ? 'manual' : directorView.shot ?? 'overview') : 'off'} data-asset={selected ?? ''} data-reduced={reduced} data-quality={quality}
     data-opposition={frame?.incidents.filter(item => item.privileged).length} data-suspended={fastRun} aria-label="3D terrarium">
-    <div className="cinematic-toolbar">
+    {!spectator && <div className="cinematic-toolbar">
       <div className="cinematic-name"><h2>Terrarium</h2><small>{layout.districts.length} districts · {layout.assets.length} assets</small></div>
-      <div className="cinematic-buttons" aria-label="Camera controls">
-        <button type="button" onClick={reset}>Overview</button>
-        <button type="button" onClick={focus} disabled={!selected}>Focus asset</button>
-        <button type="button" onClick={() => setFollowing(!following)} aria-pressed={following}>Follow guardian</button>
-        {director && directorView.manual && <button type="button" className="cinematic-resume" onClick={() => { setFollowing(false); stage.current?.resumeDirector(); }}>Resume director</button>}
-        <details className="cinematic-settings">
-          <summary>Graphics</summary>
-          <div className="cinematic-settings-body">
-            <label>Quality<select value={quality} onChange={change => {
-              const value = change.target.value as Quality;
-              setQuality(value);
-              setMetrics(null);
-              localStorage.setItem('blackwall-graphics', value);
-            }}>{presets.map(value => <option value={value} key={value}>{value[0]!.toUpperCase() + value.slice(1)}</option>)}</select></label>
-            <label>Frame cap<select value={fps} onChange={change => {
-              const value = Number(change.target.value);
-              setFps(value);
-              localStorage.setItem('blackwall-fps', String(value));
-            }}>{rateLimits.map(value => <option value={value} key={value}>{value} FPS</option>)}</select></label>
-            <label>Motion<select value={motion} onChange={change => {
-              setMotion(change.target.value);
-              localStorage.setItem('blackwall-motion', change.target.value);
-            }}><option value="system">System</option><option value="reduce">Reduced</option><option value="full">Full</option></select></label>
-            <label><input type="checkbox" checked={director} onChange={change => {
-              setDirector(change.target.checked);
-              localStorage.setItem('blackwall-director', String(change.target.checked));
-            }} /> Camera director</label>
-            <label><input type="checkbox" checked={autoCamera} onChange={change => {
-              setAutoCamera(change.target.checked);
-              localStorage.setItem('blackwall-event-framing', String(change.target.checked));
-            }} /> Event framing</label>
-            <button onClick={() => setMetrics(stage.current?.metrics() ?? null)}>Read render metrics</button>
-            {metrics && <output className="cinematic-metrics" data-metrics={JSON.stringify(metrics)}>
-              {metrics.samples} samples · p95 frame {metrics.intervalMs.p95?.toFixed(1) ?? '—'} ms · {metrics.calls} draw calls
-            </output>}
-          </div>
-        </details>
-      </div>
-    </div>
+      <div className="cinematic-buttons" aria-label="Camera controls">{cameraButtons}</div>
+    </div>}
     <div className={`cinematic-stage ${light ? 'sunlit' : 'night'}`}>
       <canvas ref={canvas} style={{ visibility: frame ? 'visible' : 'hidden' }} aria-label="Orbit the organization. Drag to orbit, scroll to zoom, arrow keys to pan."
         tabIndex={0} data-testid="terrarium-canvas" />
-      <span className="cinematic-scope">{run.view === 'observer' ? 'Observer · ground truth' : 'Defender · observed state'}</span>
+      {!spectator && <span className="cinematic-scope">{run.view === 'observer' ? 'Observer · ground truth' : 'Defender · observed state'}</span>}
       <div hidden={!frame} aria-hidden="true">{layout.districts.map((district, index) =>
         <span key={district.id} className="cinematic-district" data-district-label={index}>{district.label}</span>)}</div>
       {reaction?.emote && <span ref={emote} className="cinematic-emote" data-kind={reaction.kind} aria-hidden="true">{reaction.emote}</span>}
       {name && <span ref={tag} className="cinematic-tag">{name}</span>}
       {fastRun && <p className="cinematic-sleep">3D suspended during run to end</p>}
-      <div className="cinematic-caption">
+      {!spectator && <div className="cinematic-caption">
         <strong data-state={frame?.guardian.state}>{frame?.guardian.label ?? (fastRun ? 'Running experiment' : 'Loading the selected snapshot…')}</strong>
         {frame && frame.caption !== frame.guardian.label && <p>{frame.caption}</p>}
-      </div>
+      </div>}
+      {spectator && renderOverlay?.({ glyph, emote: emoteGlyph, camera: <div className="sp-camera" role="group" aria-label="Camera controls">{cameraButtons}</div>, pick: pickAsset('sp-pick') })}
     </div>
-    <div className="cinematic-footer">
-      <label>Inspect asset <select aria-label="Select 3D asset" value={selected ?? ''} onChange={change => {
-        if (change.target.value) onSelect(change.target.value);
-        else if (selected) onSelect(selected);
-      }}><option value="">Choose an asset</option>
-        {layout.districts.map(district => <optgroup key={district.id} label={district.label}>
-          {optionsByDistrict.get(district.id)?.map(asset => <option key={asset.id} value={asset.id}>{asset.label}</option>)}
-        </optgroup>)}
-      </select></label>
+    {!spectator && <div className="cinematic-footer">
+      <label>Inspect asset {pickAsset()}</label>
       <small>Dome is decorative · Local markers show simulated controls</small>
-    </div>
+    </div>}
   </section>;
 }

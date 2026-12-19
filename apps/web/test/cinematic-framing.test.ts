@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arcLerp, boundsOf, centerOf, cornersOf, coverage, fitDistance, frameBox, poseOf, positionOf } from '../src/cinematic/framing';
+import { arcLerp, boundsOf, centerOf, cornersOf, coverage, fitDistance, frameBox, insetView, poseOf, positionOf } from '../src/cinematic/framing';
 
 const districts = [
   { x: -9, z: -5, width: 12, depth: 8 }, { x: 8, z: -5, width: 12, depth: 8 }, { x: 0, z: 6, width: 14, depth: 9 },
@@ -41,5 +41,33 @@ describe('spherical arcs', () => {
     expect(Math.abs(Math.abs(mid.theta) - Math.PI)).toBeLessThan(0.2);
     expect(arcLerp(a, b, 0).theta).toBeCloseTo(3);
     expect(arcLerp({ ...pose, radius: 10 }, { ...pose, radius: 40 }, 0.5).radius).toBeCloseTo(20);
+  });
+});
+
+describe('overlay insets', () => {
+  it('shifts the principal point toward the free area and fits inside it', () => {
+    const W = 1310, H = 640;
+    const insets = { top: 150, right: 8, bottom: 60, left: 280 };
+    const view = insetView(W, H, 37, insets);
+    expect(view.shiftX).toBeGreaterThan(0);
+    expect(view.shiftY).toBeGreaterThan(0);
+    expect(view.freeW).toBe(W - 288);
+    expect(view.freeH).toBe(H - 210);
+    const framed = frameBox(cornersOf(box), target, direction, view.fov, view.aspect, 0.95);
+    const c = coverage(cornersOf(box), framed.target, direction, framed.distance, view.fov, view.aspect);
+    // Fills the free rectangle, and is centred in it.
+    expect(Math.max(c.width, c.height)).toBeGreaterThan(0.88);
+    expect(Math.abs(c.minX + c.maxX)).toBeLessThan(0.05);
+    expect(Math.abs(c.minY + c.maxY)).toBeLessThan(0.05);
+    // In full-canvas NDC the scene stays inside the free rectangle.
+    const fullTan = Math.tan(37 * Math.PI / 360);
+    const freeTan = Math.tan(view.fov * Math.PI / 360);
+    expect(freeTan / fullTan).toBeCloseTo(view.freeH / H, 5);
+  });
+  it('is the identity without insets and clamps absurd insets', () => {
+    const none = insetView(1000, 500, 37);
+    expect(none).toMatchObject({ shiftX: 0, shiftY: 0, aspect: 2 });
+    expect(none.fov).toBeCloseTo(37, 6);
+    expect(insetView(1000, 500, 37, { top: 9999, left: 9999, right: 9999, bottom: 9999 }).freeW).toBeGreaterThan(90);
   });
 });

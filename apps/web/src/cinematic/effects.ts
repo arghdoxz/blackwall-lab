@@ -37,9 +37,9 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
 
   // Decorative dome and ground perimeter ring.
   const radius = layout.radius * 1.0;
-  const domeUniforms = { uTime: { value: 0 }, uRadius: { value: radius }, uOpacity: { value: light ? 0.8 : 1 }, uColor: { value: new THREE.Color(light ? 0x3b96b0 : 0x78b6ee) }, uMood: { value: new THREE.Color(STATUS.healthy) } };
+  const domeUniforms = { uTime: { value: 0 }, uRadius: { value: radius }, uOpacity: { value: light ? 0.5 : 1 }, uColor: { value: new THREE.Color(light ? 0x3b96b0 : 0x78b6ee) }, uMood: { value: new THREE.Color(STATUS.healthy) } };
   const ringGeometry = own(new THREE.RingGeometry(radius * 0.985, radius, minimal ? 48 : 128).rotateX(-Math.PI / 2));
-  const ringMaterial = own(new THREE.MeshBasicMaterial({ color: light ? 0x3685a5 : 0x69bbec, transparent: true, opacity: light ? 0.32 : 0.26, depthWrite: false, side: THREE.DoubleSide }));
+  const ringMaterial = own(new THREE.MeshBasicMaterial({ color: light ? 0x3685a5 : 0x69bbec, transparent: true, opacity: light ? 0.22 : 0.26, depthWrite: false, side: THREE.DoubleSide }));
   const perimeter = new THREE.Mesh(ringGeometry, ringMaterial);
   perimeter.position.y = -0.15;
   perimeter.frustumCulled = false;
@@ -96,6 +96,9 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
   pulse.visible = false;
   group.add(pulse);
   const crossGeometry = own(mergeGeometries([new THREE.BoxGeometry(0.62, 0.09, 0.09).rotateZ(Math.PI / 4), new THREE.BoxGeometry(0.62, 0.09, 0.09).rotateZ(-Math.PI / 4)])!);
+  // Light shafts keep an affected asset findable from the overview. Colour is the story stage: threat, adapt, healthy (restoring), defense (pending).
+  const pillarGeometry = own(new THREE.CylinderGeometry(0.075, 0.12, 1, 8, 1, true).translate(0, 0.5, 0));
+  const pillars = pool(pillarGeometry, own(new THREE.MeshBasicMaterial({ transparent: true, opacity: light ? 0.55 : minimal ? 0.42 : 0.34, depthWrite: false, blending: light ? THREE.NormalBlending : THREE.AdditiveBlending, side: THREE.DoubleSide })), limit + 8);
   const markers = pool(crossGeometry, own(new THREE.MeshBasicMaterial({ color: THREAT, transparent: true, opacity: 0.9 })), limit);
   const cage = new THREE.Mesh(own(new THREE.OctahedronGeometry(0.95, 0)), own(new THREE.MeshBasicMaterial({ color: ADAPT, wireframe: true, transparent: true, opacity: 0.85 })));
   cage.visible = false;
@@ -141,8 +144,20 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
       domeUniforms.uMood.value.setHex(MOODS[moodFor(next)].tint);
     },
     /** Per-frame animation. `reduced` shows static final shapes and skips every moving element. */
-    tick(time: number, reduced: boolean) {
+    tick(time: number, reduced: boolean, distance = 24) {
       if (!frame) return;
+      // Overview-scale boost: effect footprints grow with camera distance so they stay readable. Presentation only.
+      const k = THREE.MathUtils.clamp(distance / 24, 1, 2.4);
+      let npl = 0;
+      const pillar = (x: number, z: number, tint: THREE.Color, height: number, width = 1) => {
+        if (npl >= limit + 8) return;
+        dummy.position.set(x, 0.1, z);
+        dummy.scale.set(width * k, height, width * k);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        pillars.setMatrixAt(npl, dummy.matrix);
+        pillars.setColorAt(npl++, tint);
+      };
       domeUniforms.uTime.value = reduced ? 0 : time;
       const t = reduced ? 0 : time;
       let nf = 0, nb = 0, nc = 0, np = 0, nv = 0, ns = 0, nm = 0;
@@ -157,7 +172,7 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
         const eased = 1 - Math.pow(1 - grow, 3);
         // A failed response keeps its field but it flickers and cracks.
         const flicker = failed.has(asset.id) && !reduced ? 0.78 + hash(Math.floor(time * 11) + nf) * 0.3 : 1;
-        const scale = Math.max(0.001, eased * flicker);
+        const scale = Math.max(0.001, eased * flicker) * Math.min(k, 1.7);
         const tintColor = failed.has(asset.id) ? THREAT : DEFENSE;
         if (state.restricted) { markFor(fences, nf, asset.x, 0.1, asset.z, scale, t * 0.2); fences.setColorAt(nf++, tintColor); }
         if (state.quarantined) {
@@ -166,7 +181,7 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
         }
         if (state.suspended) {
           markFor(crystals, nc, asset.x, 0.1, asset.z, scale); crystals.setColorAt(nc++, ICE);
-          for (const side of [-1, 1]) markFor(pauseGlyphs, np++, asset.x + side * 0.15, 2.1 + (reduced ? 0 : Math.sin(t * 2) * 0.06), asset.z, scale);
+          for (const side of [-1, 1]) markFor(pauseGlyphs, np++, asset.x + side * 0.15 * k, 2.1 + (reduced ? 0 : Math.sin(t * 2) * 0.06), asset.z, scale);
         }
         const damage = frame.stage.damage.get(asset.id) ?? 0;
         if (damage > 0) {
@@ -179,14 +194,15 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
             scorch.setMatrixAt(ns++, dummy.matrix);
           }
           // Glitch voxels exist only while the snapshot reports damage on this asset.
-          const count = Math.min(voxelLimit - nv, Math.ceil(damage * (minimal ? 3 : 7)));
+          const count = Math.min(voxelLimit - nv, Math.max(minimal ? 3 : 5, Math.ceil(damage * (minimal ? 3 : 7))));
+          pillar(asset.x, asset.z, THREAT, 3.4 + Math.min(1.6, damage * 6), failed.has(asset.id) ? 1.6 : 1);
           const top = anchor(asset.id, point, -0.4);
           for (let v = 0; v < count && top; v++) {
             const seed = asset.x * 7.3 + asset.z * 3.1 + v * 1.7;
             const phase = t * (0.8 + hash(seed) * 1.4) + hash(seed + 5) * 6.28;
             const jitter = reduced ? 0 : (hash(Math.floor(time * 7) + seed) > 0.82 ? 0.18 : 0);
             dummy.position.set(top.x + Math.cos(phase) * (0.45 + hash(seed + 2) * 0.4) + jitter, 0.5 + hash(seed + 9) * 1.1 + Math.abs(Math.sin(phase * 1.3)) * 0.2, top.z + Math.sin(phase) * (0.45 + hash(seed + 3) * 0.4));
-            dummy.scale.setScalar(0.5 + hash(seed + 11) * 0.9);
+            dummy.scale.setScalar((0.5 + hash(seed + 11) * 0.9) * Math.min(k, 2.2));
             dummy.rotation.set(phase, phase * 0.7, 0);
             dummy.updateMatrix();
             voxels.setMatrixAt(nv, dummy.matrix);
@@ -199,7 +215,7 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
         const a = assets.get(id);
         if (!a || nm >= limit) continue;
         anchor(id, point, 0.45);
-        markFor(markers, nm++, a.x, point.y + (reduced ? 0 : Math.sin(t * 3) * 0.05), a.z, 1);
+        markFor(markers, nm++, a.x, point.y + (reduced ? 0 : Math.sin(t * 3) * 0.05) + (k - 1) * 0.5, a.z, Math.min(k, 2));
       }
       markers.count = nm;
       dirty(fences, bubbles, bubbleEdges, crystals, pauseGlyphs, scorch, voxels, markers);
@@ -209,7 +225,8 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
       if (pending) {
         const cycle = reduced ? 0.5 : (time * 0.8) % 1;
         pulse.position.set(pending.x, 0.26, pending.z);
-        pulse.scale.setScalar(0.8 + cycle * 1.3);
+        pulse.scale.setScalar((0.8 + cycle * 1.3) * Math.min(k, 1.9));
+        pillar(pending.x, pending.z, DEFENSE, 2.6, 0.8);
         (pulse.material as THREE.MeshBasicMaterial).opacity = 0.75 * (1 - cycle * 0.85);
       }
 
@@ -220,6 +237,8 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
         anchor(adapted.id, point, -0.7);
         cage.position.set(adapted.x, 0.95, adapted.z);
         cage.rotation.y = t * 0.7;
+        cage.scale.setScalar(Math.min(k, 1.8));
+        pillar(adapted.x, adapted.z, ADAPT, 4.4, 1.2);
         const origin = frame.stage.adaptedFrom ? assets.get(frame.stage.adaptedFrom) : undefined;
         if (origin) {
           anchor(origin.id, second, 0.45);
@@ -241,7 +260,8 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
         sweep.start ??= time;
         const age = reduced ? 1.2 : time - sweep.start;
         if (age > 2.4) continue;
-        const reach = 1 + age * 2.6;
+        const reach = (1 + age * 2.6) * Math.min(k, 1.6);
+        pillar(a.x, a.z, HEALTHY, 4.2 * (1 - age / 2.4), 1.1);
         dummy.position.set(a.x, 0.3, a.z);
         dummy.scale.setScalar(reach);
         dummy.rotation.set(0, 0, 0);
@@ -249,7 +269,8 @@ export function createEffects(scene: THREE.Scene, layout: SceneLayout, quality: 
         sweeps.setMatrixAt(nSweep++, dummy.matrix);
       }
       sweeps.count = nSweep;
-      dirty(sweeps);
+      pillars.count = npl;
+      dirty(sweeps, pillars);
     },
     get needsAnimation() {
       return Boolean(frame) && (frame!.stage.damage.size > 0 || frame!.stage.pendingTarget !== null || frame!.stage.adaptedTarget !== null || sweepStarts.length > 0 || born.size > 0);

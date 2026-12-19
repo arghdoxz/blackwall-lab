@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSnapshots } from './snapshots';
+import { MiniPreview } from './pages/MiniPreview';
 import { api, type GraphNode, type OrgChoice, type OrgPreview, type RunView, type Snapshot, type TimelineEvent } from './api';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -40,27 +41,32 @@ export function OrgPicker({ disabled, onChange }: { disabled: boolean; onChange:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  const TEMPLATE_NAMES: Record<string, string> = { finance: 'Finance', 'healthcare-admin': 'Healthcare admin', manufacturing: 'Manufacturing', software: 'Software' };
+  const pickTemplate = (t: string) => { setPreset('generated'); setTemplate(t); };
   return (
-    <fieldset className="orgpick" disabled={disabled}>
-      <legend>Organization</legend>
-      <label className="check"><input type="radio" name="orgpreset" checked={preset === 'first-contact'} onChange={() => setPreset('first-contact')} /> First Contact (curated)</label>
-      <label className="check"><input type="radio" name="orgpreset" checked={preset === 'generated'} onChange={() => setPreset('generated')} /> Generated</label>
+    <fieldset className="orgpick org-cards" disabled={disabled}>
+      <legend className="visually-hidden">Organization</legend>
+      <div className="org-cardrow" role="group" aria-label="Organization">
+        <label className={`card${preset === 'first-contact' ? ' on' : ''}`}><input type="radio" name="orgpreset" checked={preset === 'first-contact'} onChange={() => setPreset('first-contact')} /><strong>First Contact</strong><span className="small muted">Curated small organization</span></label>
+        <label className={`card${preset === 'generated' ? ' on' : ''}`}><input type="radio" name="orgpreset" checked={preset === 'generated'} onChange={() => setPreset('generated')} /><strong>Generated</strong><span className="small muted">Synthetic, from a template</span></label>
+      </div>
       {preset === 'generated' && (
-        <div className="indent">
+        <div className="org-gen">
+          <div className="org-cardrow" role="group" aria-label="Template">
+            {range.templates.map((t) => <button key={t} type="button" className={`card${template === t ? ' on' : ''}`} aria-pressed={template === t} onClick={() => pickTemplate(t)}><strong>{TEMPLATE_NAMES[t] ?? t}</strong><span className="small muted">Generated template</span></button>)}
+          </div>
           <div className="row" role="group" aria-label="Size presets">
             {[12, 50, 200].map((n) => <button key={n} type="button" aria-pressed={size === n} className={size === n ? 'on' : ''} onClick={() => setSizeText(String(n))}>{n} assets</button>)}
           </div>
-          <label>Custom size ({range.sizeMin}–{range.sizeMax}) <input inputMode="numeric" value={sizeText} onChange={(e) => setSizeText(e.target.value)} aria-invalid={!!problem} /></label>
-          <label>Template
-            <select value={template} onChange={(e) => setTemplate(e.target.value)}>
-              {range.templates.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </label>
-          <label>Organization seed <input inputMode="numeric" value={orgSeed} onChange={(e) => setOrgSeed(e.target.value)} /></label>
+          <div className="org-fields">
+            <label>Custom size ({range.sizeMin}–{range.sizeMax}) <input inputMode="numeric" value={sizeText} onChange={(e) => setSizeText(e.target.value)} aria-invalid={!!problem} /></label>
+            <label>Organization seed <input inputMode="numeric" value={orgSeed} onChange={(e) => setOrgSeed(e.target.value)} /></label>
+          </div>
         </div>
       )}
       {problem && <p className="bad small" role="alert">■ {problem}</p>}
       {pvErr && <p className="bad small" role="alert">■ Preview failed: {pvErr}</p>}
+      {preview && <MiniPreview preview={preview} />}
       {preview && (
         <dl className="result preview" aria-live="polite">
           <dt>Name</dt><dd>{preview.name} <span className="muted small">({preview.kind}, {preview.template})</span></dd>

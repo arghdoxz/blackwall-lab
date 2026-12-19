@@ -25,9 +25,9 @@ export function buildDistrict(b: Batcher, district: District, index: number, ass
       b.part('ball', x + dx * width, -1.18 - length, z + dz * depth, 0.14, 0.14, 0.14, hue.trim, true);
     }
   }
-  b.part('round', x, -0.42, z, width * 0.97, 0.48, depth * 0.97, light ? 0x5d8187 : 0x254b57);
+  b.part('round', x, -0.42, z, width * 0.97, 0.48, depth * 0.97, light ? 0x3f6a73 : 0x254b57);
   b.part('round', x, -0.12, z, width, 0.26, depth, hue.body);
-  b.part('round', x, 0.015, z, width * 0.95, 0.06, depth * 0.94, light ? 0x7ca09d : 0x365f66);
+  b.part('round', x, 0.015, z, width * 0.95, 0.06, depth * 0.94, light ? 0x4d7f86 : 0x365f66);
   // Edge light strips carry the district hue, never a status colour.
   for (const side of [-1, 1]) {
     b.part('box', x, -0.2, z + side * depth * 0.495, width * 0.9, 0.04, 0.035, hue.trim, true);
@@ -192,18 +192,29 @@ export function buildHighways(layout: SceneLayout, quality: Quality) {
     pairs.set(key, pair);
   }
   const pairList = Array.from(pairs.values());
-  const aggregate = ribbon(pairList.map(({ from, to }) => {
+  const pairPaths = pairList.map(({ from, to, keys }) => {
     const points = Array.from({ length: steps + 1 }, (_, i) => {
       const t = i / steps;
       return new THREE.Vector3(lerp(from.x, to.x, t), 0.3 + Math.sin(t * Math.PI) * 1.2, lerp(from.z, to.z, t));
     });
-    return { points, width: 0.9 };
-  }), 0.02);
+    return { keys, from, path: { key: `${from.id}|${to.id}`, from: from.id, to: to.id, crossing: true, points, length: Math.hypot(to.x - from.x, to.z - from.z) } satisfies HighwayPath };
+  });
+  const aggregate = ribbon(pairPaths.map(({ path }) => ({ points: path.points, width: 0.9 })), 0.02);
+  // Edge key -> the visible bundled ribbon it travels on, and whether the edge runs against the ribbon direction.
+  const bundled = new Map<string, { path: HighwayPath; reversed: boolean }>();
+  for (const { keys, from, path } of pairPaths) {
+    for (const key of keys) {
+      const edge = paths.find((candidate) => candidate.key === key);
+      const start = edge ? districts.get(assets.get(edge.from)!.deptId) : undefined;
+      bundled.set(key, { path, reversed: start ? start.id !== from.id : false });
+    }
+  }
   const mixed = new THREE.Color();
   return {
     paths,
     local, crossing,
     aggregateGeometry: aggregate.geometry,
+    bundled,
     hasAggregate: pairList.length > 0,
     /** Recolour ribbons from the scoped edge states. Only 'active' edges carry packets. */
     update(edges: SceneFrame['edges']) {

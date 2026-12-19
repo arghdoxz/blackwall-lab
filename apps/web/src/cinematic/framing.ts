@@ -101,3 +101,21 @@ export function frameBox(points: readonly Vec3[], center: Vec3, direction: Vec3,
   }
   return { target, distance };
 }
+
+export interface Insets { top: number; right: number; bottom: number; left: number }
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * Free-area framing. Overlays cover part of the canvas, so the scene is fitted to the free rectangle and the
+ * projection is shifted (camera.setViewOffset) so that rectangle's centre is where the scene is centred.
+ * Returns the effective vertical fov/aspect of the free rectangle and the pixel shift of the principal point.
+ */
+export function insetView(width: number, height: number, fovDeg: number, insets: Insets = NO_INSETS) {
+  const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
+  const left = clamp(insets.left, width * 0.45), right = clamp(insets.right, width * 0.45);
+  const top = clamp(insets.top, height * 0.45), bottom = clamp(insets.bottom, height * 0.45);
+  const freeW = Math.max(1, width - left - right), freeH = Math.max(1, height - top - bottom);
+  const shiftX = (left - right) / 2, shiftY = (top - bottom) / 2;
+  const fov = 2 * Math.atan(Math.tan(fovDeg * Math.PI / 360) * freeH / height) * 180 / Math.PI;
+  return { fov, aspect: freeW / freeH, shiftX, shiftY, freeW, freeH };
+}

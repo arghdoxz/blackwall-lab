@@ -17,87 +17,8 @@ function Page({ title, lead, children, wide }: { title: string; lead?: string; c
   </div></div>;
 }
 
-export function SetupPage({ c }: { c: Console }) {
-  const { busy, starting, opposition, setOpposition, setOrgPick, seed, setSeed, defender, setDefender, clock, setClock, useMock, setUseMock, modelSelected, advanced, useHarness, setUseHarness, harness, setHarness, routes, lessons } = c;
-  return <Page title="Run setup" lead="Choose a synthetic organization, a fictional numerical opponent, a defender and a clock. Nothing here connects to a live service.">
-    <section id="run-setup" aria-labelledby="h-setup" className="panel console-settings setup">
-      <h2 id="h-setup" className="visually-hidden">Run setup</h2>
-      <div className="setup-grid">
-        <div className="setup-col">
-          <OrgPicker disabled={busy} onChange={setOrgPick} />
-          <OppositionPicker disabled={busy} selection={opposition} onChange={setOpposition} />
-        </div>
-        <div className="setup-col">
-          <label>Seed <input inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value)} disabled={busy} /></label>
-          <label>Defender
-            <select id="setup-defender" value={defender} onChange={(e) => setDefender(e.target.value as DefenderKind)} disabled={busy}>
-              {DEFENDERS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
-            </select>
-          </label>
-          <label>Clock mode<select id="setup-clock" value={clock} disabled={busy} onChange={(event) => setClock(event.target.value as ClockSettings['mode'])}><option value="turn">Turn mode</option><option value="real-time">Real time</option></select></label>
-          <label className="check"><input id="setup-mock" type="checkbox" checked={useMock && modelSelected} onChange={(e) => setUseMock(e.target.checked)} disabled={busy || !modelSelected} /> Use mock provider <span className="tag mock">MOCK</span></label>
-          <label className="check"><input type="checkbox" checked={useHarness || advanced} onChange={(e) => setUseHarness(e.target.checked)} disabled={busy || advanced} /> Configure visibility, memory, and routes</label>
-          {(useHarness || advanced) && <HarnessSetup config={harness} change={setHarness} kind={defender} modelOpposition={opposition.opponent === 'model'} disabled={busy} routes={routes} lessons={lessons} />}
-          <div className="setup-actions"><button className="primary" onClick={() => void c.start()} disabled={busy || starting}>Start new run</button></div>
-        </div>
-      </div>
-    </section>
-  </Page>;
-}
-
-export function ResultsPage({ c }: { c: Console }) {
-  const { run, snapshot, before, view, compare, inspectTick, visibleAsset, inspect, orgExpanded, setOrgExpanded } = c;
-  if (!run) return <Page title="Results"><p className="muted">No run yet. Start one in Setup.</p></Page>;
-  return <Page title="Results" lead={`${run.org.name} · seed ${run.seed} · ${run.originLabel}`} wide>
-    <section aria-labelledby="h-jobs" className="panel results-totals">
-      <h2 id="h-jobs">Run totals</h2>
-      <div className="totals">
-        <span><small>Completed</small><strong className="ok">{run.metrics.jobs.completed}</strong></span>
-        <span><small>Blocked</small><strong className="warn">{run.metrics.jobs.blocked}</strong></span>
-        <span><small>Dropped</small><strong className="bad">{run.metrics.jobs.dropped}</strong></span>
-        <span><small>Pending</small><strong>{run.metrics.jobs.pending}</strong></span>
-      </div>
-      <p className="small muted">Decisions: {run.metrics.decisions.accepted} accepted · {run.metrics.decisions.rejected} rejected · {run.metrics.decisions.missed} missed · {run.metrics.decisions.cancelled} cancelled. Verification: {run.metrics.verification.passed} passed / {run.metrics.verification.failed} failed.</p>
-    </section>
-    <AfterAction run={run} snapshot={snapshot} assetId={visibleAsset} onEvent={(e) => { inspect(e); go('sim'); }} />
-    <details className="panel console-detail">
-      <summary>Asset inventory and observations</summary>
-      <section aria-labelledby="h-assets">
-        <h2 id="h-assets">Assets {view === 'observer' && <span className="tag obs">OBSERVER</span>}</h2>
-        <AssetList snap={snapshot} />
-        {inspectTick === null && view === 'defender' && run.projection && (
-          <div className="small">
-            <p>Objective: {run.projection.objective}</p>
-            <p>Budget: {run.projection.budget.remaining}/{run.projection.budget.total}</p>
-            {run.projection.unresolvedIssues.length > 0 && <p>Unresolved: {run.projection.unresolvedIssues.map((i) => `${i.targetId} (${i.state}, ${i.trend})`).join('; ')}</p>}
-            {run.projection.failedApproaches.length > 0 && <p className="warn">Failed approaches: {run.projection.failedApproaches.map((f) => `${f.action} ${f.targetId}`).join('; ')}</p>}
-          </div>
-        )}
-      </section>
-    </details>
-    <details className="panel console-detail" onToggle={(event) => setOrgExpanded(event.currentTarget.open)}><summary>Organization and live activity</summary>
-      {orgExpanded && <><OrgPanel run={run} snapshot={snapshot} before={before} /><ActivityFeed run={run} /></>}
-    </details>
-    {view === 'observer' && snapshot?.opposition && <OppositionPanel opposition={snapshot.opposition} />}
-    <section aria-labelledby="h-cmp" className="panel">
-      <h2 id="h-cmp">Compare — latest completed run per defender</h2>
-      <table>
-        <thead><tr><th>Defender</th><th>Source</th><th>Seed</th><th>Completed</th><th>Blocked</th><th>Dropped</th><th>Verified ✔/✖</th><th>Missed</th><th>First containment</th></tr></thead>
-        <tbody>
-          {compare.length === 0 && <tr><td colSpan={9} className="muted">No completed runs yet.</td></tr>}
-          {compare.map((r) => (
-            <tr key={r.defender}>
-              <td>{r.defender}</td>
-              <td><span className={`tag ${r.label === 'MOCK' ? 'mock' : r.label === 'live' ? 'live' : 'rules'}`}>{r.label === 'rules' ? 'RULES' : r.label.toUpperCase()}</span></td>
-              <td>{r.seed}</td><td>{r.metrics.jobs.completed}</td><td>{r.metrics.jobs.blocked}</td><td>{r.metrics.jobs.dropped}</td>
-              <td>{r.metrics.verification.passed}/{r.metrics.verification.failed}</td><td>{r.metrics.decisions.missed}</td><td>{r.metrics.firstContainmentTick ?? '—'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  </Page>;
-}
+export { SetupPage } from '../pages/SetupPage';
+export { ResultsPage } from '../pages/ResultsPage';
 
 export function SavesPage({ c }: { c: Console }) {
   return <Page title="Saves" lead="Save, load, branch from a recorded tick, export and import run records." wide>

@@ -6,7 +6,7 @@ import { startServer } from '../apps/server/src/app';
 import { launchBrowser } from './browser-driver';
 
 // Phase 06B stream B work-in-progress capture and render metrics. Offline: mock provider, loopback only.
-const output = resolve('exports/phase06b/wip-B');
+const output = resolve('exports/phase06b/wip-B2');
 const only = process.env.WIPB_ONLY ?? '';
 const data = await mkdtemp(join(await realpath(tmpdir()), 'blackwall-wipb-'));
 await mkdir(output, { recursive: true });
@@ -127,6 +127,63 @@ try {
     await button('Follow guardian');
     await delay(2200);
     await shot('08-guardian-closeup');
+    await button('Overview');
+    await delay(1500);
+    await value('.top nav select', 'light');
+    await delay(600);
+    await review(6); await shot('09-light-incident-overview');
+    await review(11); await shot('10-light-failed-t11');
+    await value('.top nav select', 'dark');
+    await delay(400);
+  }
+  if (!only || only === 'inc200') {
+    await goto('setup');
+    await click(`Array.from(document.querySelectorAll('input[name="orgpreset"]'))[1]`);
+    await button('200 assets');
+    await value('#setup-defender', 'adaptive');
+    await newRun();
+    await ready(0);
+    for (let i = 1; i <= 3; i++) { await button('Step'); await ready(i); }
+    await delay(800);
+    await shot('20-200-normal');
+    await button('Begin incident');
+    await until(`${node('.status')}?.textContent.includes('Incident active')`, 'incident');
+    await button('Run to end');
+    await ready(40);
+    for (const t of [6, 8, 11, 14, 16]) { await review(t); await delay(300); await shot(`21-200-t${t}`); }
+    await review(11);
+    await button('Follow guardian');
+    await delay(2500);
+    await shot('22-200-follow-t11');
+    await button('Overview');
+  }
+  if (!only || only === 'director') {
+    await goto('setup');
+    await click(`Array.from(document.querySelectorAll('input[name="orgpreset"]'))[0]`);
+    await value('#setup-defender', 'adaptive');
+    await newRun();
+    await ready(0);
+    if (await browser.evaluate<string>(`${stage}?.dataset.director`) === 'off') {
+      await browser.evaluate(`(() => { const d = ${node('.cinematic-settings')}; if (!d.open) d.querySelector('summary').click(); })()`);
+      await click(`Array.from(document.querySelectorAll('.cinematic-settings input[type=checkbox]')).find(el => el.parentElement.textContent.includes('Camera director'))`);
+      await browser.evaluate(`(() => { const d = ${node('.cinematic-settings')}; if (d.open) d.querySelector('summary').click(); })()`);
+    }
+    const enabled = await browser.evaluate<string>(`${stage}?.dataset.director`);
+    console.log('director enabled attr', enabled);
+    for (let i = 1; i <= 4; i++) { await button('Step'); await ready(i); }
+    await button('Begin incident');
+    await until(`${node('.status')}?.textContent.includes('Incident active')`, 'incident');
+    const trace: string[] = [];
+    for (let i = 5; i <= 17; i++) {
+      await button('Step'); await ready(i);
+      for (let k = 0; k < 9; k++) {
+        await delay(450);
+        const v = await browser.evaluate<string>(`${stage}?.dataset.director + '|' + ${stage}?.dataset.reaction`);
+        if (trace[trace.length - 1] !== `t${i}:${v}`) trace.push(`t${i}:${v}`);
+        if (k === 3 && [6, 9, 11, 14, 16].includes(i)) await shot(`30-director-t${i}`);
+      }
+    }
+    console.log('director trace', trace.join(' '));
   }
   if (!only || only === 'bench') {
     const performance = { size50: await benchmark(50), size200: await benchmark(200) };

@@ -10,8 +10,12 @@ interface AssetState { shown: boolean; tier: number; dx: number; dy: number; dz:
 const dummy = new THREE.Object3D();
 const tint = new THREE.Color();
 const target = new THREE.Color();
-const FAR_ENTER = 11;
-const FAR_EXIT = 14;
+/** Fraction of the viewport height a district's width covers. Below ENTER the district becomes an impostor block. */
+const FAR_ENTER = 0.3;
+const FAR_EXIT = 0.37;
+/** Summary badges replace detail once a whole district no longer fills most of the view. */
+const BADGE_ENTER = 0.95;
+const BADGE_EXIT = 1.12;
 
 export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Quality, light: boolean) {
   const group = new THREE.Group();
@@ -180,6 +184,7 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
   const districtTall = membersByDistrict.map((members) => Math.max(1.2, ...members.map((m) => heights[assetIndex.get(m.id)!] ?? 1.2)) * 0.8);
   group.add(impostors);
   const far = layout.districts.map(() => false);
+  const badge = layout.districts.map(() => false);
   const states: AssetState[] = layout.assets.map(() => ({ shown: true, tier: 0, dx: 0, dy: 0, dz: 0, roll: 0 }));
   const dirty = new Set<THREE.InstancedMesh>();
   const showAll = () => states.map((s) => s.shown);
@@ -260,9 +265,12 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
       return asset ? out.set(asset.x, (tops[i!] ?? 1) + lift, asset.z) : null;
     },
     districtFar: far,
+    districtBadge: badge,
+    bundledPaths: highways.bundled,
+    get bundled() { return aggregateOn; },
     detail(distance: number) {
       // Dense organizations read as one bundled ribbon per district pair until the camera comes in close.
-      const bundled = layout.assets.length > 80 && distance > 30;
+      const bundled = layout.assets.length > 80 && distance > 10.5;
       if (bundled !== overviewAggregate) { overviewAggregate = bundled; syncAggregate(); }
       const simplify = minimal || (layout.assets.length > 45 && distance > (quality === 'cinematic' ? 45 : 27));
       if (simplify === distant) return;
@@ -298,7 +306,7 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
       writeImpostors(next);
     },
     /** Per-frame visual animation and distance LOD. `reduced` suppresses movement entirely. */
-    tick(time: number, camera: THREE.PerspectiveCamera, viewportHeight: number, reduced: boolean) {
+    tick(time: number, camera: THREE.PerspectiveCamera, _viewportHeight: number, reduced: boolean) {
       selection.scale.setScalar(1 + (reduced ? 0 : Math.sin(time * 3) * 0.05));
       for (const [i, timer] of timers) {
         const state = states[i]!;
@@ -321,10 +329,11 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
         let farCount = 0;
         for (const [i, district] of layout.districts.entries()) {
           const distance = Math.max(1, camera.position.distanceTo(dummy.position.set(district.x, 0, district.z)));
-          const pixels = viewportHeight / (2 * tan * distance) * 1.15;
-          const next = far[i] ? pixels < FAR_EXIT : pixels < FAR_ENTER;
+          const cover = district.width / (2 * tan * distance);
+          const next = far[i] ? cover < FAR_EXIT : cover < FAR_ENTER;
           if (next !== far[i]) { far[i] = next; changed = true; }
           if (next) farCount++;
+          badge[i] = badge[i] ? cover < BADGE_EXIT : cover < BADGE_ENTER;
         }
         farAggregate = farCount * 2 >= layout.districts.length && farCount > 0;
         syncAggregate();

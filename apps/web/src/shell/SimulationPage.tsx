@@ -1,10 +1,15 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { OperationsMap } from '../OperationsMap';
 import { CinematicBoundary } from '../shared';
 import { Icon } from '../design/icons';
 import type { Console } from '../useConsole';
 import { Dock } from './Dock';
 import { InspectorColumn } from './Inspector';
+import { glyphForStory } from '../story';
+import { SpectatorHud } from '../spectator/Overlays';
+import { Storyboard } from '../spectator/Storyboard';
+import { useStory } from '../spectator/useStory';
+import '../spectator/spectator.css';
 
 const CinematicView = lazy(() => import('../cinematic/CinematicView'));
 const WIDTH_KEY = 'blackwall-inspector-w';
@@ -22,13 +27,44 @@ export function SimulationPage({ c, active }: { c: Console; active: boolean }) {
   useEffect(() => { localStorage.setItem(WIDTH_KEY, String(width)); }, [width]);
   useEffect(() => { localStorage.setItem(OPEN_KEY, String(open)); }, [open]);
 
+  const spectator = !operator;
+  const story = useStory(c);
+  const storyGlyph = story ? glyphForStory(story) : 'monitoring';
+  const [presenting, setPresenting] = useState(false);
+  const viewportRef = useRef<HTMLElement>(null);
+  const present = useCallback((on: boolean) => {
+    setPresenting(on);
+    if (on) void viewportRef.current?.requestFullscreen?.().catch(() => undefined);
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    const onChange = () => { if (!document.fullscreenElement) setPresenting(false); };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+  useEffect(() => {
+    if (!spectator || !active) { if (presenting) present(false); return; }
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable))) return;
+      if (e.key === 'f' || e.key === 'F') { e.preventDefault(); present(!presenting); }
+      else if (e.key === 'Escape' && presenting) present(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [spectator, active, presenting, present]);
+
+  const hud = (extra: { glyph: typeof storyGlyph; emote?: import('../design/GuardianGlyph').GuardianEmote | undefined; camera?: React.ReactNode; pick?: React.ReactNode }) =>
+    <SpectatorHud c={c} story={story} glyph={extra.glyph} emote={extra.emote} camera={extra.camera} pick={extra.pick}
+      presenting={presenting} onPresent={() => present(!presenting)} drawer={drawer} onDrawer={() => setDrawer(!drawer)} />;
+  const board = run && <Storyboard run={run} snapshot={snapshot} story={story} glyph={storyGlyph} assetId={visibleAsset} onSelect={selectAsset} hud={hud({ glyph: storyGlyph })} />;
   const map = run && <OperationsMap key={run.id} run={run} snapshot={snapshot} before={before} assetId={visibleAsset} theme={theme} onSelect={selectAsset} />;
   const replay = inspectTick !== null;
   const showInspector = operator && open;
 
   return <div className="sim" data-active={active} data-inspector={showInspector ? 'open' : 'closed'} style={{ '--insp-w': `${width}px` } as React.CSSProperties}>
-    <section className="viewport" aria-label="Operations workspace" data-testid="workspace" data-run-id={run?.id} data-mode={replay ? 'replay' : 'live'} data-layout={layout}>
-      <div className="vp-bar">
+    <section ref={viewportRef} className="viewport" aria-label="Operations workspace" data-testid="workspace" data-run-id={run?.id} data-mode={replay ? 'replay' : 'live'} data-layout={layout} data-presenting={presenting}>
+      {operator && <div className="vp-bar">
         <div role="group" aria-label="Visualization" className="segments">
           <button aria-pressed={display === '2d'} onClick={() => setDisplay('2d')}>2D map</button>
           <button aria-pressed={display === '3d'} onClick={() => setDisplay('3d')}>3D terrarium</button>
@@ -43,19 +79,21 @@ export function SimulationPage({ c, active }: { c: Console; active: boolean }) {
         {replay && <button className="return-live" onClick={() => c.scrub(null)}><Icon name="live" size={14} />Return to live</button>}
         {operator
           ? <button className="icon-btn" aria-label={open ? 'Hide inspector' : 'Show inspector'} aria-pressed={open} title="Toggle inspector" onClick={() => setOpen(!open)}><Icon name="panelRight" /></button>
-          : <button aria-pressed={drawer} onClick={() => setDrawer(!drawer)}><Icon name="panelRight" size={14} />Technical details</button>}
-      </div>
+          : null}
+      </div>}
       <div className="vp-body">
         {!run ? <p className="muted pad">{c.starting ? 'Preparing First Contact…' : 'Choose a run in Setup.'}</p>
-          : display === '2d' ? map
-            : <CinematicBoundary key={`${run.id}/${run.view}`} fallback={map}>
+          : display === '2d' ? (spectator ? board : map)
+            : <CinematicBoundary key={`${run.id}/${run.view}`} fallback={spectator ? board : map}>
               <Suspense fallback={<section className="panel" aria-live="polite">Loading the 3D terrarium…</section>}>
                 <CinematicView run={run} snapshot={snapshot} before={before} selected={visibleAsset} event={sel}
-                  live={inspectTick === null} animate={inspectTick === null || replayPlaying} theme={theme} onSelect={selectAsset} fallback={map} />
+                  live={inspectTick === null} animate={inspectTick === null || replayPlaying} theme={theme} onSelect={selectAsset} fallback={spectator ? board : map}
+                  spectator={spectator} directorDefault={spectator}
+                  renderOverlay={spectator ? (ctx) => hud({ glyph: ctx.glyph, emote: ctx.emote, camera: ctx.camera, pick: ctx.pick }) : undefined} />
               </Suspense>
             </CinematicBoundary>}
       </div>
-      {replay && <div className="replay-edge" aria-hidden="true"><span>REPLAY · tick {tick} of {latestTick}</span></div>}
+      {replay && !presenting && <div className="replay-edge" aria-hidden="true"><span>REPLAY · tick {tick} of {latestTick}</span></div>}
       {!operator && drawer && <aside className="drawer" aria-label="Technical details">
         <header><h2>Technical details</h2>
           <div role="group" aria-label="Visibility" className="segments">

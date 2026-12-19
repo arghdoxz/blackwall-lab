@@ -22,9 +22,10 @@
 .cinematic-scope, .cinematic-tag { pointer-events: none; position: absolute; font-size: .77rem; background: #071727e8; color: #d8eff4; border: 1px solid #55788b; border-radius: 4px; padding: 4px 7px; }
 .cinematic-scope { top: 10px; left: 11px; }
 .cinematic-tag { top: 0; left: 0; white-space: nowrap; visibility: hidden; }
-.cinematic-district { position: absolute; top: 0; left: 0; pointer-events: none; visibility: hidden; padding: 2px 6px; white-space: nowrap; font-size: .73rem; font-weight: 650; color: #e9f7f5; background: #0b2334ec; border-left: 2px solid #65d3be; border-radius: 2px; }
-.cinematic-caption { position: absolute; bottom: 10px; left: 11px; right: 11px; width: fit-content; max-width: min(480px, calc(100% - 22px)); padding: 7px 10px; border: 1px solid #45667b; border-left: 3px solid #7fe7d2; border-radius: 4px; background: #071525ee; color: #f0f7fb; pointer-events: none; }
+.cinematic-district { position: absolute; top: 0; left: 0; pointer-events: none; visibility: hidden; padding: 2px 6px; white-space: nowrap; font-size: .73rem; font-weight: 650; color: #e9f7f5; background: #0b2334ec; border: 1px solid #3f7f78; border-radius: 4px; }
+.cinematic-caption { position: absolute; bottom: 10px; left: 11px; right: 11px; width: fit-content; max-width: min(480px, calc(100% - 22px)); padding: 7px 10px; border: 1px solid #45667b; border-radius: 6px; background: #071525ee; color: #f0f7fb; pointer-events: none; }
 .cinematic-caption strong { font-size: .82rem; color: #92ead8; }
+.cinematic-caption strong::before { content: '\25cf'; margin-right: 6px; font-size: .6rem; vertical-align: 1px; }
 .cinematic-caption strong[data-state=waiting], .cinematic-caption strong[data-state=investigating] { color: #ffd89c; }
 .cinematic-caption strong[data-state=unavailable], .cinematic-caption strong[data-state=unsuccessful] { color: #ffabb9; }
 .cinematic-caption strong[data-state=adaptation] { color: #dccaff; }
