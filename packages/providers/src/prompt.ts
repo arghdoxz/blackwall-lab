@@ -61,6 +61,7 @@ export function compactProjection(p: DefenderProjection): Record<string, unknown
     failedApproaches: p.failedApproaches,
     pendingVerifications: p.pendingVerifications,
     work: p.work,
+    ...(p.operatorHint && inv.some((asset) => asset.id === p.operatorHint?.targetId) ? { operatorHint: p.operatorHint } : {}),
   };
 }
 

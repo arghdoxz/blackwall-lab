@@ -1,6 +1,8 @@
 # Blackwall Lab | Claude Code build kit
 
-This is a project brief and prompts, not the finished app. No prior chat, Python demo or infrastructure is required.
+The repository contains the working offline simulator and the prompts for later phases. Read `HANDOVER.md` and `CHECKPOINT.md` for the current phase. No prior chat, Python demo or infrastructure is required.
+
+To try the current build on Windows, run `START-LAB.bat`. First Contact seed 42 opens at tick 0. Step through normal work, begin the incident, then use the timeline and replay controls to inspect the outcome. Basalt is optional for this rules-based walkthrough. The exact commands are in `RUNBOOK.md`.
 
 1. Extract the archive into a new folder, for example C:\Programming\BlackwallLab. Open Claude Code in that folder. Keep Basalt running as usual.
 2. Start a fresh Plan Mode session. Paste prompts/01.txt. Review the plan, then approve implementation in that same session. Don't start a fresh session between planning and implementation. The agent may need normal package installation or read access to the named Basalt directory. Keep ordinary permission checks enabled.

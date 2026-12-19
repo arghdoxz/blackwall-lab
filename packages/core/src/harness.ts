@@ -52,12 +52,12 @@ export interface OppositionDecider {
   choose(actorId: string, observation: OpponentObservation, envelope: Envelope, signal: AbortSignal): Promise<{ result: ModelPlay; audit?: RoleAudit }>;
 }
 
-const effects: Record<ActionType, ExpectedEffect> = {
+export const ACTION_EFFECTS: Record<ActionType, ExpectedEffect> = {
   wait: 'none', inspect: 'gather_info', restrict: 'stop_loss', quarantine: 'stop_loss', suspend: 'stop_loss', restore: 'restore_integrity', release: 'resume_jobs', request_review: 'none',
 };
 export function checkHarnessDecision(projection: DefenderProjection, value: unknown) {
   const decision = checkDecision(projection, value);
-  if (decision.ok && decision.decision.expectedEffect !== effects[decision.decision.action]) return { ok: false, reason: 'unexpected_effect' } as const;
+  if (decision.ok && decision.decision.expectedEffect !== ACTION_EFFECTS[decision.decision.action]) return { ok: false, reason: 'unexpected_effect' } as const;
   if (decision.ok && !projection.availableActions.includes(decision.decision.action)) return { ok: false, reason: 'unavailable_action' } as const;
   return decision;
 }

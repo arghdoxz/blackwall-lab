@@ -128,7 +128,7 @@ export function RoleInspector({ run, view, selectedTick }: { run: RunView; view:
     let alive = true;
     api.roles(run.id, offered, view).then((data) => { if (alive) setLoaded({ key, data }); }).catch((e) => { if (alive) setLoaded({ key, error: description(e) }); });
     return () => { alive = false; };
-  }, [key, offered, run.id, run.status, run.tick, view]);
+  }, [key, offered, run.id, run.status, run.tick, run.activity, view]);
   const result = loaded?.key === key ? loaded : undefined;
   return <section className="panel wide" aria-labelledby="h-roles">
     <h2 id="h-roles">Role inspector</h2>
@@ -138,6 +138,11 @@ export function RoleInspector({ run, view, selectedTick }: { run: RunView; view:
     {result?.data?.decisions.map((decision, index) => <div key={`${decision.origin}/${index}`}>
       <p>{decision.status} · {decision.origin}{decision.reason ? ` · ${decision.reason}` : ''}</p>
       {decision.roles?.map((audit) => <RoleEntry key={audit.role} audit={audit} />)}
+      {!decision.roles?.length && <>
+        {decision.sanitizedRequest != null && <details><summary>Sanitized request</summary><pre>{json(decision.sanitizedRequest)}</pre></details>}
+        {decision.sanitizedResponse != null && <details><summary>Sanitized response</summary><pre>{json(decision.sanitizedResponse)}</pre></details>}
+        {decision.candidate != null && <details><summary>Recorded decision</summary><pre>{json(decision.candidate)}</pre></details>}
+      </>}
     </div>)}
     {result?.data?.opposition?.map((decision) => <div key={decision.actorId}>
       <p>{decision.actorId} · {decision.result.status}</p>

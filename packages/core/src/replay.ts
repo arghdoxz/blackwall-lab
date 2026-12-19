@@ -115,9 +115,13 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
     desync = `org hash mismatch: record ${record.orgHash} vs regenerated ${run.engine.orgHash}`;
     return { match: false, expectedHash: record.orgHash, actualHash: run.engine.orgHash, desync, mode, run, leftover: queue.length };
   }
+  run.configureClock(record.config.clock);
+  if (record.config.outageUsed) run.restoreOutageMetadata();
+  const operatorEntries = record.operatorEntries ?? [];
+  let operationIndex = 0;
   const until = opts.untilTick;
-  // An incident scheduled at tick 0 begins before the first step; when stopping at tick 0 it must be applied explicitly.
-  if (until === 0 && record.config.incidentAtTick === 0) run.beginIncident();
+  // Rebuild tick 0 as settled, even when a full replay continues beyond it.
+  if (record.config.incidentAtTick === 0) run.beginIncident();
   // A manual retry after a missed decision is a second record for the same tick: reproduce it with retryDecision().
   opts.onTick?.(run);
   let installed = fromTick === 0;
@@ -132,11 +136,17 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
     while (outcome === 'missed' && queue[0] && queue[0].tick === run.tick) outcome = await run.retryDecision();
     // The incident auto-begin is deferred past the retries: a manual Begin Incident after a miss+retry reproduces.
     run.beginScheduledIncident();
+    while (operatorEntries[operationIndex]?.tick === run.tick) {
+      const { runId, tick, revision } = run.projection();
+      const result = run.applyOperatorOperation({ runId, tick, revision }, operatorEntries[operationIndex++]!.operation);
+      if (!result.accepted) desync ??= `operator entry at tick ${tick} failed: ${result.reason}`;
+    }
     opts.onTick?.(run);
     if (opts.yieldEvery && ++steps % opts.yieldEvery === 0) await new Promise<void>((res) => setImmediate(res));
     if (!r.advanced) break;
   }
-  const leftover = queue.length + oppositionQueue.length;
+  const leftover = queue.length + oppositionQueue.length + operatorEntries.length - operationIndex;
+  if (operatorEntries[operationIndex] && (until === undefined || operatorEntries[operationIndex]!.tick <= until)) desync ??= 'operator entry out of order or outside the playable episode';
   if (until === undefined && leftover > 0) desync ??= `${leftover} recorded decision(s) were not consumed by the replay`;
   if (until !== undefined) {
     const expected = record.tickHashes?.[until];

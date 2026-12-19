@@ -5,6 +5,8 @@
     "packages/*/test",
     "apps/*/src",
     "apps/*/test",
+    "tools/browser-driver.ts",
+    "tools/phase05-browser.ts",
     "vitest.config.ts"
   ],
   "exclude": [

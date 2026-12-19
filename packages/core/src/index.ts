@@ -13,3 +13,4 @@ export type { RunLineage } from './run';
 export * from './opposition';
 export * from './harness';
 export * from './lessons';
+export * from './operations';

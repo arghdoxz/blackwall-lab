@@ -55,6 +55,7 @@ export async function branchRun(parentInput: RunRecord, atTick: number, decider:
     config: { ...parent.config, incidentAtTick: s !== null && s <= atTick ? s : null },
     decisions: prefixDecisions,
     ...(parent.oppositionDecisions ? { oppositionDecisions: parent.oppositionDecisions.filter((decision) => decision.tick <= atTick) } : {}),
+    ...(parent.operatorEntries ? { operatorEntries: parent.operatorEntries.filter((entry) => entry.tick <= atTick) } : {}),
   };
   const res = await replayRecord(prefix, { untilTick: atTick, ...(opts.org ? { org: opts.org } : {}), ...(opts.onTick ? { onTick: opts.onTick } : {}) });
   if (!res.match) throw new BranchError('prefix_mismatch', `prefix replay does not match parent at tick ${atTick}: ${res.desync ?? 'hash differs'}`);

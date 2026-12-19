@@ -8,6 +8,9 @@ const DEFENDER_OPTS: { value: DefenderKind; label: string }[] = [
   { value: 'playbook', label: 'Playbook (fixed rules)' },
   { value: 'adaptive', label: 'Adaptive rules' },
   { value: 'model', label: 'Model (local provider)' },
+  { value: 'specialists', label: 'Sequential specialists' },
+  { value: 'multi-provider', label: 'Multi-provider specialists' },
+  { value: 'hybrid', label: 'Hybrid rules and model' },
 ];
 
 export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }: {
@@ -16,7 +19,7 @@ export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [label, setLabel] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [branchDef, setBranchDef] = useState<DefenderKind>('playbook');
+  const [branchDef, setBranchDef] = useState<DefenderKind | ''>('');
   const [tickText, setTickText] = useState('');
   const [working, setWorking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -24,7 +27,7 @@ export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }
   const reload = useCallback(() => { api.saves().then((r) => setSaves(r.saves)).catch((e) => setNote({ ok: false, text: `Could not list saves: ${msg(e)}` })); }, []);
   useEffect(() => { reload(); }, [reload]);
   // Follow the timeline selection when the user picks an event.
-  useEffect(() => { if (selectedTick !== null) setTickText(String(selectedTick)); }, [selectedTick]);
+  useEffect(() => { setTickText(selectedTick === null ? '' : String(selectedTick)); }, [selectedTick, runId]);
 
   const guard = async (fn: () => Promise<void>) => {
     setWorking(true);
@@ -43,7 +46,7 @@ export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }
   const tickOk = Number.isInteger(branchTick) && branchTick >= 0 && !!run && branchTick <= run.tick;
   const doBranch = () => guard(async () => {
     if (!tickOk) throw new Error(`Branch tick must be a whole number from 0 to ${run?.tick ?? 0}.`);
-    const r = await api.branch(runId!, branchTick, branchDef, useMock);
+    const r = await api.branch(runId!, branchTick, branchDef || run?.defenderKind || 'playbook', run?.source === 'mock' || useMock);
     setNote({ ok: true, text: `Branched run ${r.id} from ${r.parentId} at tick ${branchTick}.` }); onSwitch(r.id);
   });
   const doExport = () => guard(async () => {
@@ -65,7 +68,7 @@ export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }
   const disabledRun = !runId || busy || working;
 
   return (
-    <section aria-labelledby="h-saves" className="panel wide">
+    <section aria-labelledby="h-saves" id="run-files" className="panel wide console-detail">
       <h2 id="h-saves">Saves, branches and export</h2>
       {run && (run.parentId || run.loadedFrom || run.lineage) && (
         <p className="lineage" role="status">
@@ -87,7 +90,8 @@ export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }
           <div className="row">
             <label className="inline">At tick <input inputMode="numeric" className="narrow" value={tickText} placeholder={String(run?.tick ?? 0)} onChange={(e) => setTickText(e.target.value)} aria-invalid={!tickOk} /></label>
             <label className="inline">Defender
-              <select value={branchDef} onChange={(e) => setBranchDef(e.target.value as DefenderKind)}>
+              <select value={branchDef} onChange={(e) => setBranchDef(e.target.value as DefenderKind | '')}>
+                <option value="">Reuse current defender</option>
                 {DEFENDER_OPTS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
               </select>
             </label>

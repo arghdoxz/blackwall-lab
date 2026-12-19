@@ -180,6 +180,7 @@ export interface DefenderProjection {
   traffic: Record<string, number>;
   organizationGraph?: { assetId: string; upstream: string[] }[];
   episodeHistory?: { tick: number; result: 'passed' | 'failed'; action: ActionType; targetId: string }[];
+  operatorHint?: import('./operations').OperatorHint;
 }
 
 // ---- Decider contract (shared by rule policies, model providers, replay) ----
@@ -207,7 +208,7 @@ export interface Decider {
   promptVersion?: string;
   /** 'live' | 'mock' | 'rules' | 'replay' */
   source: string;
-  decide(projection: DefenderProjection, signal: AbortSignal, debug?: unknown): Promise<DecisionResult> | DecisionResult;
+  decide(projection: DefenderProjection, signal: AbortSignal, debug?: unknown, options?: { inferenceUnavailable: true }): Promise<DecisionResult> | DecisionResult;
 }
 
 export interface Metrics {

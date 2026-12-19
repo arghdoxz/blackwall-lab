@@ -143,19 +143,17 @@ const STATUS = {
   degraded: { sym: '■', word: 'degraded', cls: 'bad' },
 } as const;
 
-export function OrgPanel({ run }: { run: RunView }) {
+export function OrgPanel({ run, snapshot: snap, before: prev }: { run: RunView; snapshot: Snapshot | undefined; before: Snapshot | undefined }) {
   const { org } = run;
-  const snap: Snapshot | undefined = run.snapshots[run.snapshots.length - 1];
-  const prevWanted = useMemo(() => [Math.max(0, run.tick - 1)], [run.tick]);
-  const prev: Snapshot | undefined = useSnapshots(run, prevWanted).get(Math.max(0, run.tick - 1));
-  const graph = useMemo(() => new Map<string, GraphNode>(run.graph.map((g) => [g.id, g])), [run.graph]);
+  const tick = snap?.tick;
+  const graph = useMemo(() => new Map<string, GraphNode>(snap?.graph?.map((g) => [g.id, g])), [snap?.graph]);
   const [filter, setFilter] = useState('');
   const [sel, setSel] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [staffOpen, setStaffOpen] = useState<Record<string, boolean>>({});
 
   const assets = snap?.assets ?? [];
-  const traffic = run.traffic ?? snap?.traffic ?? {};
+  const traffic = snap?.traffic ?? {};
   const maxTraffic = Math.max(1, ...Object.values(traffic));
   const f = filter.trim().toLowerCase();
   const shown = assets.filter((a) => !f || a.id.toLowerCase().includes(f) || a.label.toLowerCase().includes(f) || a.kind.toLowerCase().includes(f));
@@ -169,7 +167,12 @@ export function OrgPanel({ run }: { run: RunView }) {
   const selNode = sel ? graph.get(sel) : undefined;
   const selAsset = sel ? assets.find((a) => a.id === sel) : undefined;
   const ownerName = (id: string) => org.staff.find((s) => s.id === id)?.name ?? id;
-  const dueJobs = org.jobs.filter((j) => j.due || j.completed || j.blocked);
+  const completed = new Set(run.events.filter((event) => event.tick === tick && event.type === 'job_completed').map((event) => event.data.jobId));
+  const blocked = new Set(run.events.filter((event) => event.tick === tick && event.type === 'job_blocked').map((event) => event.data.jobId));
+  const dueJobs = tick === undefined ? [] : org.jobs.map((job) => ({ ...job,
+    due: tick >= job.offset && (tick - job.offset) % job.period === 0, completed: completed.has(job.id), blocked: blocked.has(job.id),
+  })).filter((job) => job.due || job.completed || job.blocked);
+  const shifts = new Set(snap?.staffOnShift);
   const label = (id: string) => assets.find((a) => a.id === id)?.label ?? id;
 
   return (
@@ -183,7 +186,7 @@ export function OrgPanel({ run }: { run: RunView }) {
             <div className="scroll" tabIndex={0} aria-label="Departments and staff">
               {org.departments.map((d) => {
                 const staff = org.staff.filter((s) => s.deptId === d.id);
-                const on = staff.filter((s) => s.onShift).length;
+                const on = staff.filter((s) => shifts.has(s.id)).length;
                 const exp = staffOpen[d.id] ?? org.departments.length <= 6;
                 return (
                   <div key={d.id} className="grp">
@@ -192,7 +195,7 @@ export function OrgPanel({ run }: { run: RunView }) {
                     {exp && (
                       <ul className="plain">
                         {staff.map((s) => (
-                          <li key={s.id}>{s.name} <span className="muted small">{s.role} · {s.shift.end - s.shift.start >= 1_000_000 ? 'always on' : `ticks ${s.shift.start}–${s.shift.end}`}</span> {s.onShift ? <span className="tag live">● ON SHIFT</span> : <span className="tag rules">○ OFF SHIFT</span>}</li>
+                            <li key={s.id}>{s.name} <span className="muted small">{s.role} · {s.shift.end - s.shift.start >= 1_000_000 ? 'always on' : `ticks ${s.shift.start}–${s.shift.end}`}</span> {tick !== undefined && (shifts.has(s.id) ? <span className="tag live">● ON SHIFT</span> : <span className="tag rules">○ OFF SHIFT</span>)}</li>
                         ))}
                       </ul>
                     )}
@@ -202,7 +205,7 @@ export function OrgPanel({ run }: { run: RunView }) {
             </div>
           </div>
           <div>
-            <h3>Jobs this tick (tick {run.tick})</h3>
+            <h3>{tick === undefined ? 'Loading jobs…' : `Jobs at tick ${tick}`}</h3>
             <div className="scroll" tabIndex={0} aria-label="Jobs this tick">
               <table>
                 <thead><tr><th>Job</th><th>Owner</th><th>Due</th><th>Done</th><th>Blocked</th></tr></thead>

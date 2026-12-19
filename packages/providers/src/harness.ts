@@ -104,7 +104,7 @@ export function createHarness(opts: HarnessOptions): { decider: Decider; opposit
     };
   };
 
-  const decide: Decider['decide'] = async (p, signal, debug) => {
+  const decide: Decider['decide'] = async (p, signal, debug, options) => {
     const started = performance.now();
     const roles: RoleAudit[] = [];
     const usage: TokenUsage = {};
@@ -127,6 +127,9 @@ export function createHarness(opts: HarnessOptions): { decider: Decider; opposit
       const accepted = choice.ok && choice.value.action !== 'wait';
       roles.push({ role: 'rules', source: 'rules', provider: 'adaptive', input: p, status: accepted ? 'chosen' : 'proposed', ...(choice.ok ? { output: choice.value } : {}), latencyMs: 0, attempts: 0 });
       if (accepted) { decision = choice.value; origin = 'rules:adaptive'; }
+    }
+    if (!decision && options?.inferenceUnavailable) {
+      return { ok: false, error: { code: 'simulated_outage', message: 'Inference is disabled for this run' }, origin, roles, latencyMs: 0, attempts: 0 };
     }
     if (!decision) {
       let recommendation: Decision | undefined;

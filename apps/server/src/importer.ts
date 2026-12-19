@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { clockSchema, operatorEntrySchema } from '@blackwall/core';
 import { ACTOR_POLICIES, CARD_BY_ID, CARD_FAMILIES, DIFFICULTIES, HARNESS_VERSION, LEGACY_SCHEMA, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, RECORD_SCHEMA, SCENARIO_IDS, canonicalJson, decisionSchema, harnessSchema, lastRecordedTick, migrateRecord, oppositionConfigSchema, orgHash, playSchema, replayRecord, resolveOrg, type RunRecord } from '@blackwall/core';
 
 export class ImportError extends Error {
@@ -63,7 +64,7 @@ export const recordSchema = z.strictObject({
   versions: z.strictObject({ engineVersion: str, rulesVersion: str, promptVersion: str.optional(), harnessVersion: z.literal(HARNESS_VERSION).optional() }),
   config: z.strictObject({
     episodeLength: z.number().int().min(1).max(MAX_IMPORT_EPISODE), actionBudget: z.number().int().min(0).max(1000),
-    incidentAtTick: z.number().int().min(0).max(1000).nullable(), org: orgSource, opposition: oppositionConfigSchema.optional(), harness: harnessSchema.optional(),
+    incidentAtTick: z.number().int().min(0).max(1000).nullable(), org: orgSource, opposition: oppositionConfigSchema.optional(), harness: harnessSchema.optional(), clock: clockSchema.optional(), outageUsed: z.literal(true).optional(),
   }),
   orgHash: z.string().min(8).max(128),
   legacy: z.boolean().optional(),
@@ -79,6 +80,7 @@ export const recordSchema = z.strictObject({
   lineage: z.strictObject({ parentRunId: str, parentRecordHash: str.optional(), branchTick: z.number().int().min(0), parentHashAtTick: z.string().max(128) }).optional(),
   opposition: oppositionSummary.optional(),
   oppositionDecisions: z.array(z.strictObject({ tick: count.max(MAX_IMPORT_EPISODE), actorId, result: modelPlay, audit: roleAudit.optional() })).max(MAX_IMPORT_EPISODE * 8).optional(),
+  operatorEntries: z.array(operatorEntrySchema).min(1).max(MAX_IMPORT_EPISODE * 2).optional(),
 });
 
 /**
@@ -107,7 +109,7 @@ export async function validateImport(raw: unknown): Promise<{ record: RunRecord;
     throw new ImportError('invalid_record', parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ').slice(0, 400));
   }
   const record = parsed.data as unknown as RunRecord;
-  if (record.legacy && (record.config.opposition || record.opposition || record.config.harness || record.oppositionDecisions || record.decisions.some((decision) => decision.roles))) throw new ImportError('invalid_record', 'legacy records cannot contain harness data');
+  if (record.legacy && (record.config.opposition || record.opposition || record.config.harness || record.config.clock || record.config.outageUsed || record.operatorEntries || record.oppositionDecisions || record.decisions.some((decision) => decision.roles))) throw new ImportError('invalid_record', 'legacy records cannot contain harness or operator data');
   const modelOpposition = record.config.opposition?.actors.some((actor) => actor.policy === 'model') ?? false;
   if (modelOpposition !== Boolean(record.oppositionDecisions)) throw new ImportError('invalid_record', 'Model opposition must carry its recorded decisions');
   if (record.status === 'stopped') throw new ImportError('stopped_unsupported', 'stopped runs cannot be imported (a frozen world is not replayable)');
@@ -139,6 +141,7 @@ export async function validateImport(raw: unknown): Promise<{ record: RunRecord;
     const decisionKey = (d: RunRecord['decisions'][number]) => ({ tick: d.tick, revision: d.revision, status: d.status, origin: d.origin, candidate: d.candidate });
     if (canonicalJson(replayed.decisions.map(decisionKey)) !== canonicalJson(record.decisions.map(decisionKey))) throw new ImportError('replay_mismatch', 'decisions do not match the replayed run');
     if (canonicalJson(replayed.events) !== canonicalJson(record.events)) throw new ImportError('replay_mismatch', 'event log does not match the replayed run');
+    if (canonicalJson(replayed.operatorEntries) !== canonicalJson(record.operatorEntries)) throw new ImportError('replay_mismatch', 'operator entries do not match the replayed run');
     if (canonicalJson(replayed.tickHashes) !== canonicalJson(record.tickHashes)) throw new ImportError('replay_mismatch', 'tick hashes do not match the replayed run');
     if (replayed.finalStateHash !== record.finalStateHash) throw new ImportError('replay_mismatch', 'finalStateHash does not match the replayed state');
     if (canonicalJson(replayed.metrics) !== canonicalJson(record.metrics)) throw new ImportError('replay_mismatch', 'metrics do not match the replayed run');

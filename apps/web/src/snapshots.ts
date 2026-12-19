@@ -6,7 +6,7 @@ import { api, type RunView, type Snapshot, type View } from './api';
  * Only ticks before the latest are cached (the latest tick can still change, e.g. after a retry or an incident start).
  */
 const cache = new Map<string, Snapshot>();
-const inflight = new Set<string>();
+const inflight = new Map<string, Promise<Snapshot>>();
 const key = (id: string, view: View, tick: number) => `${id}|${view}|${tick}`;
 
 export function useSnapshots(run: RunView | null, wanted: number[]): Map<number, Snapshot> {
@@ -18,12 +18,14 @@ export function useSnapshots(run: RunView | null, wanted: number[]): Map<number,
     let alive = true;
     for (const t of wanted) {
       const k = key(run.id, run.view, t);
-      if (t >= latest.tick || cache.has(k) || inflight.has(k) || !run.snapshotTicks.includes(t)) continue;
-      inflight.add(k);
-      api.snapshot(run.id, t, run.view)
-        .then((s) => { cache.set(k, s); if (alive) setVersion((v) => v + 1); })
-        .catch(() => undefined)
-        .finally(() => inflight.delete(k));
+      if (t >= latest.tick || cache.has(k) || !run.snapshotTicks.includes(t)) continue;
+      const pending = inflight.get(k) ?? api.snapshot(run.id, t, run.view).then((snapshot) => {
+        cache.set(k, snapshot);
+        if (cache.size > 160) cache.delete(cache.keys().next().value!);
+        return snapshot;
+      }).finally(() => inflight.delete(k));
+      inflight.set(k, pending);
+      void pending.then(() => { if (alive) setVersion((v) => v + 1); }, () => undefined);
     }
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps

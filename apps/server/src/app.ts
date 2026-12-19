@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { clockSchema, clockSpeedSchema, operatorOperationSchema } from '@blackwall/core';
 import { DEFENDERS, DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, exportTransitions, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, resolveOpposition, validateLesson, type OrgSpec } from '@blackwall/core';
 import { ConfigError, ProviderScheduler, buildPrompt, createHarness, loadConfig, providerRoute, providerTest, routeSchema, startMockProvider, syntheticProjection, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
@@ -80,9 +81,14 @@ const createRunBody = z.object({
   defender: z.enum(DEFENDERS),
   mockProvider: z.boolean().optional(),
   harness: harnessSchema.optional(),
+  clock: clockSchema.optional(),
 }).strict();
 const testBody = z.object({ mockProvider: z.boolean().optional() }).strict();
 const emptyBody = z.object({}).strict();
+const operatorBody = z.strictObject({
+  envelope: z.strictObject({ runId: z.string().min(1).max(200), tick: z.number().int().nonnegative(), revision: z.number().int().nonnegative() }),
+  operation: operatorOperationSchema,
+});
 const viewQuery = z.enum(['defender', 'observer']);
 const snapshotQuery = z.object({ tick: z.coerce.number().int().min(0).max(100000), view: viewQuery.optional() }).strict();
 
@@ -251,7 +257,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     }
     if (path === '/api/runs' && method === 'POST') {
       const b = parse(createRunBody, body);
-      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org), b.opposition ? resolveOpposition(b.opposition) : undefined, b.harness);
+      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org), b.opposition ? resolveOpposition(b.opposition) : undefined, b.harness, b.clock);
       return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel(), orgHash: m.run.engine.orgHash });
     }
     if (path === '/api/scenarios' && method === 'GET') {
@@ -313,7 +319,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       }
       if (action === 'lessons' && method === 'GET') {
         const record = m.record();
-        return sendJson(res, 200, { proposals: m.provenance === 'local' && record.config.harness?.memory === 'learning' ? proposeLessons(record) : [] });
+        return sendJson(res, 200, { proposals: m.provenance === 'local' && !m.run.assisted && record.config.harness?.memory === 'learning' ? proposeLessons(record) : [] });
       }
       if (!action && method === 'GET') {
         const v = viewQuery.safeParse(url.searchParams.get('view') ?? 'defender');
@@ -343,12 +349,33 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         return sendJson(res, 201, { id: c.id, parentId: m.id, tick: c.run.tick, defender: c.defender, source: c.source, originLabel: c.originLabel(), runId: c.run.engine.runId });
       }
       if (method === 'POST') {
+        if (action === 'operator') {
+          const b = parse(operatorBody, body);
+          m.applyOperator(b.envelope, b.operation);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (action === 'speed') {
+          const b = parse(z.strictObject({ speed: clockSpeedSchema }), body);
+          if (m.finished) throw new HttpError(409, 'run_finished');
+          m.setSpeed(b.speed);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (action === 'outage') {
+          const b = parse(z.strictObject({ unavailable: z.boolean() }), body);
+          if (m.busy || m.finished) throw new HttpError(409, m.busy ? 'run_busy' : 'run_finished');
+          m.run.setInferenceUnavailable(b.unavailable);
+          return sendJson(res, 200, { ok: true });
+        }
         parse(emptyBody, body);
+        if (action === 'pause') {
+          m.pause();
+          return sendJson(res, 200, { ok: true });
+        }
         if (action === 'stop') {
           m.stop();
           return sendJson(res, 200, { ok: true, status: m.run.status });
         }
-        if (action === 'begin-incident' || action === 'step' || action === 'run-to-end' || action === 'retry') {
+        if (action === 'begin-incident' || action === 'step' || action === 'run-to-end' || action === 'retry' || action === 'play') {
           if (m.busy) throw new HttpError(409, 'run_busy', `run is busy (${m.activity})`);
           if (m.finished) throw new HttpError(409, 'run_finished', `run is ${m.run.status}`);
           if (action === 'begin-incident') {
@@ -358,6 +385,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
             return sendJson(res, 200, { ok: true, tick: m.run.tick });
           }
           if (action === 'step') m.startStep();
+          else if (action === 'play') m.startPlayback();
           else if (action === 'run-to-end') m.startRunToEnd();
           else {
             if (!m.run.canRetry) throw new HttpError(409, 'nothing_to_retry');

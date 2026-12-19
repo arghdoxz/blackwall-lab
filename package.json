@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "test": "vitest run",
+    "test:e2e": "tsx tools/phase05-browser.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "build:web": "npm run build -w @blackwall/web",
     "build": "npm run build:web && npm run typecheck",

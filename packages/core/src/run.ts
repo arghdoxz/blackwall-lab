@@ -5,6 +5,7 @@ import type { OrgSource, OrgSpec } from './org/types';
 import type { RngStreamInfo } from './rng';
 import type { OppositionConfig, OppositionSummary } from './opposition/types';
 import { checkHarnessDecision, HARNESS_VERSION, scopedProjection, type HarnessConfig, type OppositionDecider, type OppositionDecisionRecord, type RoleAudit } from './harness';
+import type { ClockSettings, OperatorEntry, OperatorHint, OperatorOperation } from './operations';
 
 export interface DecisionRecord {
   tick: number;
@@ -29,7 +30,7 @@ export interface RunRecord {
   seed: number;
   scenarioId: string;
   versions: { engineVersion: string; rulesVersion: string; promptVersion?: string; harnessVersion?: string };
-  config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource; opposition?: OppositionConfig; harness?: HarnessConfig };
+  config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource; opposition?: OppositionConfig; harness?: HarnessConfig; clock?: ClockSettings; outageUsed?: true };
   /** Hash of the canonical org spec the run was played on. */
   orgHash: string;
   /** Set on records migrated from an older schema (replayed by event/metrics match, not state hash). */
@@ -50,6 +51,7 @@ export interface RunRecord {
   /** Opposition outcome summary (observer-only); absent on the legacy First Contact path. */
   opposition?: OppositionSummary;
   oppositionDecisions?: OppositionDecisionRecord[];
+  operatorEntries?: OperatorEntry[];
 }
 
 export interface RunLineage {
@@ -110,6 +112,13 @@ export class Run {
   private oppositionDecisions: OppositionDecisionRecord[] = [];
   private oppositionDecider: OppositionDecider | undefined;
   private harness: HarnessConfig | undefined;
+  private clock: ClockSettings | undefined;
+  private operatorEntries: OperatorEntry[] = [];
+  private operatorHint: OperatorHint | undefined;
+  private deadline: number | undefined;
+  private deadlineExpired = false;
+  private outage = false;
+  private outageUsed = false;
 
   constructor(opts: RunOptions) {
     this.engine = new Engine({ seed: opts.seed, ...(opts.org ? { org: opts.org } : {}), ...(opts.runId ? { runId: opts.runId } : {}), ...(opts.episodeLength ? { episodeLength: opts.episodeLength } : {}), ...(opts.actionBudget ? { actionBudget: opts.actionBudget } : {}), ...(opts.opposition ? { opposition: opts.opposition } : {}) });
@@ -167,6 +176,41 @@ export class Run {
   configureHarness(config: HarnessConfig | undefined): void {
     this.harness = config;
   }
+  configureClock(clock: ClockSettings | undefined): void {
+    this.clock = clock;
+  }
+  get inferenceUnavailable(): boolean { return this.outage; }
+  setInferenceUnavailable(unavailable: boolean): void {
+    this.outage = unavailable;
+    if (unavailable) this.outageUsed = true;
+  }
+  restoreOutageMetadata(): void { this.outageUsed = true; }
+  get assisted(): boolean { return this.operatorEntries.length > 0; }
+  get pendingHint(): OperatorHint | undefined { return this.operatorHint; }
+
+  /** Operator entries happen at a settled incident tick, after any defender attempts. */
+  applyOperatorOperation(env: Envelope, operation: OperatorOperation): { accepted: boolean; reason?: string } {
+    if (this.busy || this.isComplete || !this.incidentStarted || this.tick <= this.engine.incidentStartTick!) return { accepted: false, reason: 'not_settled_incident_tick' };
+    const p = this.roleProjection();
+    if (env.runId !== p.runId || env.tick !== p.tick || env.revision !== p.revision) return { accepted: false, reason: 'stale_operator_state' };
+    if (this.operatorEntries.some((entry) => entry.tick === this.tick && entry.operation.kind === operation.kind)) return { accepted: false, reason: 'already_submitted_this_tick' };
+    if (operation.kind === 'action') {
+      const checked = checkHarnessDecision(p, operation.decision);
+      if (!checked.ok) return { accepted: false, reason: checked.reason };
+      const applied = this.engine.applyDecision(env, checked.decision, 'operator');
+      if (!applied.accepted) return applied;
+      operation = { kind: 'action', decision: checked.decision };
+    } else {
+      const { hint } = operation;
+      if (!p.inventory.some((asset) => asset.id === hint.targetId)) return { accepted: false, reason: 'hint_target_not_visible' };
+      this.operatorHint = hint;
+      this.engine.log('operator_hint', hint, 'operator');
+    }
+    this.operatorEntries.push({ tick: this.tick, operation });
+    this.retryable = null;
+    this.markTick();
+    return { accepted: true };
+  }
   setLineage(l: RunLineage): void {
     this.lineage = l;
   }
@@ -216,7 +260,7 @@ export class Run {
   }
 
   /** Advance one tick; if a decision point arises, await the decider. */
-  async step(): Promise<StepResult> {
+  async step(deadlineMs?: number): Promise<StepResult> {
     if (this.busy) throw new Error('step already in progress');
     const from = this.engine.events.length;
     if (this.status === 'stopped' || this.engine.complete) {
@@ -224,6 +268,11 @@ export class Run {
       return { tick: this.tick, advanced: false, decisionRequested: false, outcome: 'none', complete: true, newEvents: [] };
     }
     this.busy = true;
+    this.deadline = deadlineMs === undefined ? undefined : performance.now() + deadlineMs;
+    const timeout = deadlineMs === undefined ? undefined : setTimeout(() => {
+      this.deadlineExpired = true;
+      this.inflight?.abort();
+    }, deadlineMs);
     try {
       this.status = 'running';
       // An incident scheduled for the current tick (incl. tick 0, i.e. begun before the first step) starts before advancing.
@@ -257,6 +306,9 @@ export class Run {
         complete: this.isComplete, newEvents: this.engine.events.slice(from),
       };
     } finally {
+      clearTimeout(timeout);
+      this.deadline = undefined;
+      this.deadlineExpired = false;
       this.busy = false;
     }
   }
@@ -290,6 +342,8 @@ export class Run {
     this.inflight?.abort();
   }
 
+  private get deadlinePassed(): boolean { return this.deadlineExpired || (this.deadline !== undefined && performance.now() >= this.deadline); }
+
   private async chooseOpposition(turns: ReturnType<Engine['oppositionModelTurns']>): Promise<OppositionDecisionRecord[]> {
     const ac = new AbortController();
     this.inflight = ac;
@@ -302,11 +356,15 @@ export class Run {
     try {
       for (const { actorId, observation } of turns) {
         if (ac.signal.aborted) break;
+        if (this.deadlinePassed || this.inferenceUnavailable) break;
         const result = await Promise.race([
           Promise.resolve().then(() => this.oppositionDecider?.choose(actorId, observation, envelope, ac.signal)).catch(() => undefined), aborted,
         ]);
-        if (ac.signal.aborted) break;
+        if (ac.signal.aborted || this.deadlinePassed) break;
         choices.push({ tick, actorId, ...(result ?? { result: { status: 'missed' } }) });
+      }
+      if (!this.engine.frozen) {
+        for (const { actorId } of turns.slice(choices.length)) choices.push({ tick, actorId, result: { status: 'missed' } });
       }
       return choices;
     } finally {
@@ -320,21 +378,33 @@ export class Run {
     const decider = this._decider!;
     const raw = this.engine.projection();
     const harness = decider.source === 'replay' ? undefined : this.harness;
-    const projection = harness ? this.roleProjection() : raw;
+    const scopedProjection = harness ? this.roleProjection() : raw;
+    const hint = this.operatorHint;
+    this.operatorHint = undefined;
+    const model = decider.source !== 'rules' && decider.source !== 'replay';
+    const visibleHint = hint && (decider.source === 'replay' ? this.roleProjection() : scopedProjection).inventory.some((asset) => asset.id === hint.targetId);
+    const projection = model && hint && visibleHint
+      ? { ...scopedProjection, operatorHint: hint } : scopedProjection;
     const env: Envelope = { runId: projection.runId, tick: projection.tick, revision: projection.revision };
     this.engine.log('decision_requested', { revision: env.revision }, 'harness');
     const ac = new AbortController();
     this.inflight = ac;
     this.requestStartedAt = decider.source === 'rules' || decider.source === 'replay' ? null : Date.now();
     const aborted = new Promise<'aborted'>((res) => ac.signal.addEventListener('abort', () => res('aborted'), { once: true }));
-    const pending: Promise<DecisionResult> = (async () => decider.decide(projection, ac.signal, harness?.visibility === 'debug' ? this.spectatorView() : undefined))().catch(
+    const started = performance.now();
+    const unavailable = model && this.inferenceUnavailable;
+    const pending: Promise<DecisionResult> = (async () => {
+      if (unavailable && this.defenderKind !== 'hybrid') return { ok: false, error: { code: 'simulated_outage', message: 'Inference is disabled for this run' }, latencyMs: 0, attempts: 0 };
+      if (model && this.deadlinePassed) return { ok: false, latencyMs: 0, attempts: 0 };
+      return decider.decide(projection, ac.signal, harness?.visibility === 'debug' ? this.spectatorView() : undefined, unavailable ? { inferenceUnavailable: true } : undefined);
+    })().catch(
       (e: unknown): DecisionResult => ({ ok: false, error: { code: 'decider_exception', message: String((e as Error)?.message ?? e) }, latencyMs: 0, attempts: 0 }),
     );
     const first = await Promise.race([pending, aborted]);
     this.inflight = null;
     this.requestStartedAt = null;
     const base = { tick: env.tick, revision: env.revision, origin: first === 'aborted' ? decider.origin : first.origin ?? decider.origin };
-    if (first === 'aborted' || (this.status as RunStatus) === 'stopped') {
+    if ((this.status as RunStatus) === 'stopped') {
       this.engine.logCancelled(decider.origin, 'stopped');
       this.decisions.push({ ...base, status: 'cancelled', latencyMs: 0, attempts: 0 });
       // A late result is routed through the envelope check: the frozen engine rejects it, world untouched.
@@ -343,7 +413,10 @@ export class Run {
       });
       return 'cancelled';
     }
-    const result = first;
+    const result: DecisionResult = first === 'aborted' || (model && this.deadlinePassed)
+      ? { ok: false, error: { code: 'deadline_miss', message: 'Simulation tick deadline elapsed' }, latencyMs: Math.round(performance.now() - started), attempts: 0 }
+      : first;
+    if (hint && (!visibleHint || base.origin.startsWith('rules:') || result.error?.code === 'simulated_outage')) this.operatorHint = hint;
     const meta = {
       latencyMs: result.latencyMs, attempts: result.attempts,
       ...(result.usage ? { usage: result.usage } : {}),
@@ -376,7 +449,7 @@ export class Run {
       seed: this.engine.seed,
       scenarioId: oppCfg?.scenario ?? SCENARIO_ID,
       versions: { ...this.engine.versions(), ...(this._decider?.promptVersion ? { promptVersion: this._decider.promptVersion } : {}), ...(this.harness || this.modelOpposition ? { harnessVersion: HARNESS_VERSION } : {}) },
-      config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source, ...(oppCfg ? { opposition: oppCfg } : {}), ...(this.harness ? { harness: this.harness } : {}) },
+      config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source, ...(oppCfg ? { opposition: oppCfg } : {}), ...(this.harness ? { harness: this.harness } : {}), ...(this.clock ? { clock: this.clock } : {}), ...(this.outageUsed ? { outageUsed: true } : {}) },
       orgHash: this.engine.orgHash,
       defender: { kind: this.defenderKind, origin: this._decider?.origin ?? 'none', source: this._decider?.source ?? 'none' },
       ...(this.deciderFromTick !== null ? { deciderFromTick: this.deciderFromTick } : {}),
@@ -390,6 +463,7 @@ export class Run {
       ...(this.lineage ? { lineage: this.lineage } : {}),
       ...(oppSum ? { opposition: oppSum } : {}),
       ...(this.modelOpposition ? { oppositionDecisions: this.oppositionDecisions } : {}),
+      ...(this.operatorEntries.length ? { operatorEntries: this.operatorEntries } : {}),
     };
   }
 }
