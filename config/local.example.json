@@ -1,0 +1,1 @@
+{"provider":{"kind":"openai-compatible","baseUrl":"http://127.0.0.1:8080/v1","model":"qwen4-35b-a3b-ud-iq2_xs","timeoutMs":120000,"maxTokens":200,"temperature":0.2,"reasoningEffort":"none"}}

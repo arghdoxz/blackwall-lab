@@ -1,0 +1,8 @@
+{
+  "name": "@blackwall/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "blackwall": "./bin/blackwall.mjs" },
+  "dependencies": { "@blackwall/core": "*", "@blackwall/providers": "*", "tsx": "4.23.16" }
+}

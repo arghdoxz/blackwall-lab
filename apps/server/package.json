@@ -1,0 +1,7 @@
+{
+  "name": "@blackwall/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@blackwall/core": "*", "@blackwall/providers": "*", "zod": "4.6.7" }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "blackwall-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "build:web": "npm run build -w @blackwall/web",
+    "build": "npm run build:web && npm run typecheck",
+    "start": "tsx apps/server/src/index.ts",
+    "dev": "tsx apps/server/src/index.ts",
+    "blackwall": "tsx apps/cli/src/index.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
