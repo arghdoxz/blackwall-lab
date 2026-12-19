@@ -1,5 +1,28 @@
 export type DefenderKind = 'none' | 'playbook' | 'adaptive' | 'model';
 export type View = 'defender' | 'observer';
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'progressive';
+export type Opponent = 'scripted' | 'random' | 'adaptive';
+export interface ScenarioOptions {
+  scenarios: { id: string }[];
+  difficulties: Difficulty[];
+  opponents: Opponent[];
+}
+export interface OppositionSelection {
+  scenario: string;
+  difficulty?: Difficulty;
+  opponent?: Opponent;
+  coordinated?: boolean;
+}
+export interface OppositionSummary {
+  label: string;
+  difficulty: Difficulty;
+  mode: 'independent' | 'coordinated';
+  actors: { id: string; policy: Opponent | 'fixed-trace'; budget: number; spent: number; plays: number; harmDealt: number; neutralized: number }[];
+  team?: { budget: number; spent: number };
+  plays: { tick: number; actorId: string; cardId: string; zoneId: string; targetId: string; cost: number; reward: number | null; neutralized: boolean }[];
+  refused: number;
+  harmDealt: number;
+}
 
 export interface Metrics {
   jobs: { completed: number; blocked: number; dropped: number; lateCompleted: number; scheduled: number; pending: number };
@@ -51,6 +74,7 @@ export interface RunView {
   decisions: { tick: number; status: string; latencyMs: number; reason?: string }[];
   projection?: { objective: string; budget: { remaining: number; total: number }; unresolvedIssues: { key: string; targetId: string; state: string; trend: string }[]; failedApproaches: { action: string; targetId: string; detail: string }[] };
   spectator?: { hidden: unknown };
+  opposition?: OppositionSummary | null;
   binding?: unknown;
   org: OrgSummary; graph: GraphNode[]; traffic: Record<string, number>;
   lineage: Lineage | null; parentId: string | null; loadedFrom: string | null;
@@ -95,7 +119,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
 export const api = {
   status: () => call<Status>('GET', '/api/status'),
   providerTest: (mockProvider: boolean) => call<ProviderTestResult>('POST', '/api/provider/test', { mockProvider }),
-  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}) }),
+  scenarios: () => call<ScenarioOptions>('GET', '/api/scenarios'),
+  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice, opposition?: OppositionSelection) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}), ...(opposition ? { opposition } : {}) }),
   orgPreview: (c: OrgChoice) => call<OrgPreview>('GET', `/api/orgs/preview?preset=${c.preset}${c.preset === 'generated' ? `&seed=${c.seed}&size=${c.size}&template=${encodeURIComponent(c.template)}` : ''}`),
   save: (id: string, label?: string) => call<{ id: string }>('POST', `/api/runs/${id}/save`, label ? { label } : {}),
   saves: () => call<{ saves: SaveSummary[] }>('GET', '/api/saves'),

@@ -3,6 +3,7 @@ import { RECORD_SCHEMA, type Decider, type Decision, type DecisionResult, type E
 import { SCENARIO_ID } from './world';
 import type { OrgSource, OrgSpec } from './org/types';
 import type { RngStreamInfo } from './rng';
+import type { OppositionConfig, OppositionSummary } from './opposition/types';
 
 export interface DecisionRecord {
   tick: number;
@@ -26,7 +27,7 @@ export interface RunRecord {
   seed: number;
   scenarioId: string;
   versions: { engineVersion: string; rulesVersion: string; promptVersion?: string };
-  config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource };
+  config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource; opposition?: OppositionConfig };
   /** Hash of the canonical org spec the run was played on. */
   orgHash: string;
   /** Set on records migrated from an older schema (replayed by event/metrics match, not state hash). */
@@ -44,6 +45,8 @@ export interface RunRecord {
   tickHashes?: Record<number, string>;
   /** Present on branches: where the run diverged from its parent. */
   lineage?: RunLineage;
+  /** Opposition outcome summary (observer-only); absent on the legacy First Contact path. */
+  opposition?: OppositionSummary;
 }
 
 export interface RunLineage {
@@ -79,6 +82,8 @@ export interface RunOptions {
   defenderKind?: string;
   /** Replay/branch only: the end-of-step incident auto-begin is left to the caller (so recorded retries are applied first). */
   deferIncident?: boolean;
+  /** Autonomous opposition config; absent = legacy First Contact path. */
+  opposition?: OppositionConfig | undefined;
 }
 
 export class Run {
@@ -97,7 +102,7 @@ export class Run {
   private deciderFromTick: number | null;
 
   constructor(opts: RunOptions) {
-    this.engine = new Engine({ seed: opts.seed, ...(opts.org ? { org: opts.org } : {}), ...(opts.runId ? { runId: opts.runId } : {}), ...(opts.episodeLength ? { episodeLength: opts.episodeLength } : {}), ...(opts.actionBudget ? { actionBudget: opts.actionBudget } : {}) });
+    this.engine = new Engine({ seed: opts.seed, ...(opts.org ? { org: opts.org } : {}), ...(opts.runId ? { runId: opts.runId } : {}), ...(opts.episodeLength ? { episodeLength: opts.episodeLength } : {}), ...(opts.actionBudget ? { actionBudget: opts.actionBudget } : {}), ...(opts.opposition ? { opposition: opts.opposition } : {}) });
     this._decider = opts.decider;
     this.deferIncident = opts.deferIncident === true;
     this.deciderFromTick = opts.decider ? 0 : null;
@@ -284,13 +289,15 @@ export class Run {
   }
 
   record(): RunRecord {
+    const oppCfg = this.engine.oppositionConfig;
+    const oppSum = this.engine.oppositionSummary();
     return {
       schema: RECORD_SCHEMA,
       runId: this.engine.runId,
       seed: this.engine.seed,
-      scenarioId: SCENARIO_ID,
+      scenarioId: oppCfg?.scenario ?? SCENARIO_ID,
       versions: { ...this.engine.versions(), ...(this._decider?.promptVersion ? { promptVersion: this._decider.promptVersion } : {}) },
-      config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source },
+      config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source, ...(oppCfg ? { opposition: oppCfg } : {}) },
       orgHash: this.engine.orgHash,
       defender: { kind: this.defenderKind, origin: this._decider?.origin ?? 'none', source: this._decider?.source ?? 'none' },
       ...(this.deciderFromTick !== null ? { deciderFromTick: this.deciderFromTick } : {}),
@@ -302,6 +309,7 @@ export class Run {
       finalStateHash: this.engine.stateHash(),
       tickHashes: { ...this.tickHashes },
       ...(this.lineage ? { lineage: this.lineage } : {}),
+      ...(oppSum ? { opposition: oppSum } : {}),
     };
   }
 }

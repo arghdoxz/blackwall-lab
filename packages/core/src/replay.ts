@@ -93,12 +93,12 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
   const fromTick = record.deciderFromTick !== undefined ? record.deciderFromTick : record.defender.origin !== 'none' ? 0 : null;
   if (!org) {
     desync = `org not resolvable from record config: ${JSON.stringify(record.config.org)}`;
-    const run = new Run({ seed: record.seed, decider: null, incidentAt: record.config.incidentAtTick, episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget, defenderKind: 'replay' });
+    const run = new Run({ seed: record.seed, decider: null, incidentAt: record.config.incidentAtTick, episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget, defenderKind: 'replay', opposition: record.config.opposition });
     return { match: false, expectedHash: record.finalStateHash, actualHash: '', desync, mode, run, leftover: queue.length };
   }
   const run = new Run({
     seed: record.seed, org, runId: opts.runId ?? record.runId, decider: fromTick === 0 ? decider : null, incidentAt: record.config.incidentAtTick,
-    episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget, defenderKind: 'replay', deferIncident: true,
+    episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget, defenderKind: 'replay', deferIncident: true, opposition: record.config.opposition,
   });
   if (!legacy && run.engine.orgHash !== record.orgHash) {
     desync = `org hash mismatch: record ${record.orgHash} vs regenerated ${run.engine.orgHash}`;

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, firstContactOrg, generateOrg, orgHash, replayRecord, type OrgSpec, type OrgTemplate, type RunRecord } from '@blackwall/core';
+import { DIFFICULTIES, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, extractTrace, firstContactOrg, generateOrg, orgHash, replayRecord, resolveOpposition, traceSchema, type OrgSpec, type OrgTemplate, type RunRecord, type ScenarioSelection } from '@blackwall/core';
 import { ConfigError, providerTest } from '@blackwall/providers';
 import { DEFENDERS, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
 import { runFixtureValidation } from '../../server/src/fixture/fixture.js';
@@ -15,7 +15,40 @@ const HELP = `blackwall - offline defensive research simulation (fictional numer
   blackwall fixture                                      run the disposable-fixture isolation validation (exit 0 passed, 2 blocked, 1 failed)
   blackwall provider-test [--provider-url URL] [--mock-provider]
   blackwall compare --seed 42 [--defenders none,playbook,adaptive,model] [--incident-at 5] [--provider-url URL] [--mock-provider] [--org ... as for run]
+  blackwall episodes [--seed 41] [--count 5] [--defender none|playbook|adaptive] [--incident-at 5] [--org ...] [--json]
+  blackwall trace <record.json> [--out trace.json]
+
+  run, compare and episodes accept --scenario ID --difficulty easy|normal|hard|progressive
+  --opponent scripted|random|adaptive --coordinated --trace trace.json
+  Scenarios: ${SCENARIO_IDS.join(', ')}
 `;
+
+function selectionFlag<T extends string>(a: Args, name: string, options: readonly T[]): T | undefined {
+  const value = flagStr(a, name);
+  if (value === undefined) return undefined;
+  const selected = options.find((option) => value === option);
+  if (selected === undefined) throw new UsageError(`--${name} must be one of ${options.join('|')}`);
+  return selected;
+}
+
+function oppositionFromArgs(a: Args, fallback?: ScenarioSelection['scenario']) {
+  const scenario = selectionFlag(a, 'scenario', SCENARIO_IDS) ?? fallback;
+  const difficulty = selectionFlag(a, 'difficulty', DIFFICULTIES);
+  const opponent = selectionFlag(a, 'opponent', ['scripted', 'random', 'adaptive'] as const);
+  const traceFile = flagStr(a, 'trace');
+  const coordinated = a.flags.has('coordinated');
+  if (coordinated && a.flags.get('coordinated') !== true) throw new UsageError('--coordinated does not take a value');
+  if (traceFile !== undefined && opponent) throw new UsageError('--trace selects fixed-trace opposition and cannot be combined with --opponent');
+  if (!scenario && !difficulty && !opponent && traceFile === undefined && !coordinated) return undefined;
+  try {
+    return resolveOpposition({
+      scenario: scenario ?? 'first-contact', difficulty, opponent, coordinated,
+      trace: traceFile === undefined ? undefined : traceSchema.parse(JSON.parse(readFileSync(traceFile, 'utf8'))),
+    });
+  } catch (error) {
+    throw new UsageError(`invalid opposition configuration: ${(error as Error).message}`);
+  }
+}
 
 function orgFromArgs(a: Args): OrgSpec {
   const kind = flagStr(a, 'org') ?? 'first-contact';
@@ -82,11 +115,13 @@ function timeline(record: RunRecord): string {
 
 function summary(o: RunOutcome): string {
   const m = o.record.metrics;
+  const opp = o.record.opposition;
   return [
     `jobs: completed ${m.jobs.completed}  blocked ${m.jobs.blocked}  dropped ${m.jobs.dropped}  (scheduled ${m.jobs.scheduled}, late-completed ${m.jobs.lateCompleted})`,
     `decisions: accepted ${m.decisions.accepted}  waits ${m.decisions.waits}  rejected ${m.decisions.rejected}  missed ${m.decisions.missed}`,
     `verification: passed ${m.verification.passed}  failed ${m.verification.failed}  adaptation: ${m.adaptation ? 'yes' : 'no'}`,
     `false-positive actions ${m.falsePositiveActions}  disruption job-ticks ${m.disruptionJobTicks}  compromised asset-ticks ${m.compromisedAssetTicks}`,
+    ...(opp ? [`opposition: ${opp.scenario} / ${opp.difficulty} / ${opp.mode}  actor plays ${opp.actors.reduce((total, actor) => total + actor.plays, 0)}  refused ${opp.refused}  harm ${opp.harmDealt}`] : []),
     `state hash ${o.record.finalStateHash}`,
   ].join('\n');
 }
@@ -99,11 +134,12 @@ async function cmdRun(a: Args): Promise<number> {
   const mock = a.flags.has('mock-provider');
   const url = flagStr(a, 'provider-url');
   const org = orgFromArgs(a);
+  const opposition = oppositionFromArgs(a);
   const setup = kind === 'model' ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock }) : undefined;
   try {
     const src = kind === 'model' ? (setup!.source === 'mock' ? 'MOCK provider (not live inference)' : `live provider ${setup!.config.baseUrl}`) : 'rules';
     console.log(`Blackwall run | seed ${seed} | defender ${kind} | org ${orgLabel(org)} (${orgHash(org).slice(0, 12)}) | incident at tick ${incidentAt} | evidence source: ${src}`);
-    const out = await runOne(seed, kind, { incidentAt, org, ...(setup ? { setup } : {}) });
+    const out = await runOne(seed, kind, { incidentAt, org, opposition, ...(setup ? { setup } : {}) });
     console.log('\n' + timeline(out.record) + '\n\n' + summary(out));
     const file = saveRecord(out.record, flagStr(a, 'out') ?? join('runs', `run-seed${seed}-${kind}${setup?.source === 'mock' ? '-mock' : ''}.json`));
     console.log(`record saved: ${file}`);
@@ -150,12 +186,14 @@ async function cmdCompare(a: Args): Promise<number> {
   for (const k of kinds) if (!DEFENDERS.includes(k)) throw new UsageError(`unknown defender "${k}"`);
   const url = flagStr(a, 'provider-url');
   const org = orgFromArgs(a);
+  const opposition = oppositionFromArgs(a);
   const setup = kinds.includes('model') ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock: a.flags.has('mock-provider') }) : undefined;
   try {
     const outs: RunOutcome[] = [];
-    for (const k of kinds) outs.push(await runOne(seed, k, { incidentAt, org, ...(setup ? { setup } : {}) }));
+    for (const k of kinds) outs.push(await runOne(seed, k, { incidentAt, org, opposition, ...(setup ? { setup } : {}) }));
     const col = (o: RunOutcome) => {
       const m = o.record.metrics;
+      const opp = o.record.opposition;
       const lat = o.record.decisions.filter((d) => d.latencyMs > 0 && d.status !== 'missed').map((d) => d.latencyMs);
       const tok = o.record.decisions.reduce((s, d) => [s[0] + (d.usage?.promptTokens ?? 0), s[1] + (d.usage?.completionTokens ?? 0)] as [number, number], [0, 0] as [number, number]);
       const modelDown = o.kind === 'model' && m.decisions.missed > 0 && m.decisions.accepted + m.decisions.waits + m.decisions.rejected === 0;
@@ -168,17 +206,69 @@ async function cmdCompare(a: Args): Promise<number> {
         m.verification.failed, m.adaptation ? 'yes' : 'no',
         `${m.falsePositiveActions} / ${m.disruptionJobTicks}`, m.compromisedAssetTicks,
         p50 === null ? '-' : `${p50} / ${p95}`, o.kind === 'model' ? `${tok[0]} / ${tok[1]}` : '-',
+        ...(opp ? [opp.actors.reduce((total, actor) => total + actor.plays, 0), opp.refused, opp.harmDealt] : []),
       ];
     };
     const labels = ['evidence source', 'defender status', 'jobs completed', 'jobs blocked (ever)', 'jobs dropped', 'actions accepted/rejected/missed', 'verification failures', 'adaptation', 'false-pos actions / disruption job-ticks', 'compromised asset-ticks', 'latency p50 / p95 (ms)', 'tokens prompt / completion'];
     const cols = outs.map(col);
     console.log(`Blackwall compare | seed ${seed} | org ${orgLabel(org)} | incident at tick ${incidentAt}${setup ? ` | model evidence: ${setup.source === 'mock' ? 'MOCK (not live inference)' : 'live endpoint (see defender status)'}` : ''}\n`);
+    const comparison = outs[0]?.record.config.opposition;
+    if (comparison) {
+      const mode = comparison.trace ? 'paired fixed trace' : comparison.actors.some((actor) => actor.policy === 'adaptive') ? 'interactive adaptive matches' : 'seeded opposition';
+      console.log(`Opposition: ${comparison.scenario} / ${comparison.difficulty} / ${comparison.mode} | ${mode}`);
+      labels.push('opposition actor plays', 'opposition refusals', 'opposition harm');
+    }
     console.log(table(['metric', ...kinds.map((k) => (k === 'model' ? `model[${setup!.source}]` : k))], labels.map((l, i) => [l, ...cols.map((c) => c[i]!)])));
     console.log('\nstate hashes: ' + outs.map((o) => `${o.kind}=${o.record.finalStateHash.slice(0, 12)}`).join('  '));
     return 0;
   } finally {
     await setup?.mock?.close();
   }
+}
+
+async function cmdEpisodes(a: Args): Promise<number> {
+  const firstSeed = flagInt(a, 'seed', 41);
+  const count = flagInt(a, 'count', 5);
+  if (count < 1 || count > 1000) throw new UsageError('--count must be 1..1000');
+  if (firstSeed + count - 1 > 0xffffffff) throw new UsageError('episode seeds must be 0..4294967295');
+  const kind = selectionFlag(a, 'defender', ['none', 'playbook', 'adaptive'] as const) ?? 'adaptive';
+  const incidentAt = flagInt(a, 'incident-at', 5);
+  const org = orgFromArgs(a);
+  const opposition = oppositionFromArgs(a, 'adaptive-duel');
+  const rows = [];
+  for (let seed = firstSeed; seed < firstSeed + count; seed++) {
+    const { record } = await runOne(seed, kind, { incidentAt, org, opposition });
+    const opp = record.opposition;
+    rows.push({
+      seed, status: record.status, jobsCompleted: record.metrics.jobs.completed, jobsBlocked: record.metrics.jobs.blocked,
+      jobsDropped: record.metrics.jobs.dropped, compromisedAssetTicks: record.metrics.compromisedAssetTicks,
+      actorPlays: opp?.actors.reduce((total, actor) => total + actor.plays, 0) ?? 0,
+      refused: opp?.refused ?? 0, harm: opp?.harmDealt ?? 0, finalStateHash: record.finalStateHash,
+    });
+  }
+  if (a.flags.has('json')) {
+    console.log(JSON.stringify({ scenario: opposition?.scenario, difficulty: opposition?.difficulty, defender: kind, episodes: rows }, null, 2));
+  } else {
+    console.log(`Blackwall episodes | ${opposition?.scenario} / ${opposition?.difficulty} | defender ${kind} | org ${orgLabel(org)}`);
+    console.log(table(['seed', 'status', 'completed', 'blocked', 'dropped', 'compromised ticks', 'actor plays', 'refused', 'harm', 'state hash'],
+      rows.map((r) => [r.seed, r.status, r.jobsCompleted, r.jobsBlocked, r.jobsDropped, r.compromisedAssetTicks, r.actorPlays, r.refused, r.harm, r.finalStateHash.slice(0, 12)])));
+  }
+  return rows.every((row) => row.status === 'complete') ? 0 : 1;
+}
+
+async function cmdTrace(a: Args): Promise<number> {
+  const file = a.positional[0];
+  if (!file) throw new UsageError('trace needs a record file');
+  const record = JSON.parse(readFileSync(file, 'utf8')) as RunRecord;
+  const replay = await replayRecord(record);
+  if (!replay.match) throw new UsageError(`record does not replay: ${replay.desync ?? 'state hash differs'}`);
+  const replayed = replay.run.record();
+  if (!replayed.opposition) throw new UsageError('record has no autonomous opposition to trace');
+  const trace = extractTrace(replayed);
+  const out = flagStr(a, 'out');
+  if (out) console.log(`trace saved: ${saveRecord(trace, out)} (${trace.plays.length} plays)`);
+  else console.log(JSON.stringify(trace, null, 2));
+  return 0;
 }
 
 async function main(): Promise<number> {
@@ -189,6 +279,8 @@ async function main(): Promise<number> {
     case 'replay': return cmdReplay(a);
     case 'provider-test': return cmdProviderTest(a);
     case 'compare': return cmdCompare(a);
+    case 'episodes': return cmdEpisodes(a);
+    case 'trace': return cmdTrace(a);
     case 'org': return cmdOrg(a);
     case 'fixture': return cmdFixture();
     default: throw new UsageError(`unknown command "${a.cmd}"`);

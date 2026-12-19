@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   Run, BranchError, onShiftAt, branchRun, createPolicyDecider, firstContactOrg, replayRecord, resolveOrg,
-  type Decider, type OrgSpec, type DecisionRecord, type DecisionResult, type DefenderProjection, type Metrics, type RunRecord, type SimEvent,
+  type Decider, type OrgSpec, type OppositionConfig, type DecisionRecord, type DecisionResult, type DefenderProjection, type Metrics, type RunRecord, type SimEvent,
 } from '@blackwall/core';
 import { OpenAICompatibleProvider, type ProviderConfig } from '@blackwall/providers';
 import { Mutex } from './mutex';
@@ -121,14 +121,14 @@ export class ManagedRun {
   constructor(
     readonly id: string, readonly seed: number, readonly defender: DefenderKind, readonly source: Source,
     decider: Decider | null, lock: Mutex | null,
-    extra: { org?: OrgSpec; run?: Run; snaps?: SnapshotSet; parentId?: string; loadedFrom?: string; provenance?: Provenance } = {},
+    extra: { org?: OrgSpec; opposition?: OppositionConfig | undefined; run?: Run; snaps?: SnapshotSet; parentId?: string; loadedFrom?: string; provenance?: Provenance } = {},
   ) {
     this.tracked = decider ? new TrackedDecider(decider, lock) : null;
     if (extra.run) {
       this.run = extra.run;
       this.run.handoff(this.tracked, defender);
     } else {
-      this.run = new Run({ seed, ...(extra.org ? { org: extra.org } : {}), decider: this.tracked, incidentAt: null, defenderKind: defender });
+      this.run = new Run({ seed, ...(extra.org ? { org: extra.org } : {}), opposition: extra.opposition, decider: this.tracked, incidentAt: null, defenderKind: defender });
     }
     this.org = this.run.engine.org;
     this.parentId = extra.parentId ?? null;
@@ -301,11 +301,11 @@ export class ManagedRun {
       snapshots: this.latestSnapshots(view),
       snapshotTicks: this.snapshotTicks(),
       org: this.orgSummary(view),
-      graph: this.run.engine.graph(),
+      graph: this.run.engine.graph(view),
       traffic: this.run.projection().traffic,
       lineage: rec.lineage ?? null, parentId: this.parentId, loadedFrom: this.loadedFrom,
       engineRunId: rec.runId,
-      ...(view === 'observer' ? { binding: JSON.parse(JSON.stringify(this.org.binding)) as unknown, spectator: this.run.spectatorView() } : { projection: this.run.projection() }),
+      ...(view === 'observer' ? { binding: JSON.parse(JSON.stringify(this.org.binding)) as unknown, spectator: this.run.spectatorView(), opposition: rec.opposition ?? null } : { projection: this.run.projection() }),
       error: this.error, savedAs: this.savedAs,
       ...(view === 'observer' ? { finalStateHash: rec.finalStateHash } : {}),
     };
@@ -343,10 +343,10 @@ export class RunManager {
     return m;
   }
 
-  async create(seed: number, defender: DefenderKind, mock: boolean, org: OrgSpec = firstContactOrg()): Promise<ManagedRun> {
+  async create(seed: number, defender: DefenderKind, mock: boolean, org: OrgSpec = firstContactOrg(), opposition?: OppositionConfig): Promise<ManagedRun> {
     const id = randomBytes(6).toString('hex');
     const d = await this.makeDecider(defender, mock);
-    return this.register(new ManagedRun(id, seed, defender, d.source, d.decider, d.lock, { org }));
+    return this.register(new ManagedRun(id, seed, defender, d.source, d.decider, d.lock, { org, opposition }));
   }
 
   /** Fork a run at `atTick` (0..current tick) under a new defender. The parent is untouched. */

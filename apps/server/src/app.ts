@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, firstContactOrg, generateOrg, orgHash, type OrgSpec } from '@blackwall/core';
+import { DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, firstContactOrg, generateOrg, orgHash, resolveOpposition, type OrgSpec } from '@blackwall/core';
 import { ConfigError, loadConfig, providerTest, startMockProvider, type MockProvider, type ProviderConfig } from '@blackwall/providers';
 import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
 import { ImportError, validateImport } from './importer';
@@ -69,8 +69,13 @@ const branchBody = z.object({
   mockProvider: z.boolean().optional(),
 }).strict();
 
+const opponents = ['scripted', 'random', 'adaptive'] as const;
 const createRunBody = z.object({
   org: orgChoice.optional(),
+  opposition: z.strictObject({
+    scenario: z.enum(SCENARIO_IDS), difficulty: z.enum(DIFFICULTIES).optional(),
+    opponent: z.enum(opponents).optional(), coordinated: z.boolean().optional(),
+  }).optional(),
   seed: z.number().int().min(0).max(4294967295),
   defender: z.enum(['none', 'playbook', 'adaptive', 'model']),
   mockProvider: z.boolean().optional(),
@@ -182,8 +187,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     }
     if (path === '/api/runs' && method === 'POST') {
       const b = parse(createRunBody, body);
-      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org));
+      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org), b.opposition ? resolveOpposition(b.opposition) : undefined);
       return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel(), orgHash: m.run.engine.orgHash });
+    }
+    if (path === '/api/scenarios' && method === 'GET') {
+      return sendJson(res, 200, { scenarios: SCENARIO_IDS.map((id) => ({ id })), difficulties: DIFFICULTIES, opponents });
     }
     if (path === '/api/orgs/preview' && method === 'GET') {
       const q = parse(previewQuery, Object.fromEntries(url.searchParams));

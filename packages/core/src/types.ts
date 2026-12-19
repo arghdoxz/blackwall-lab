@@ -1,5 +1,5 @@
-export const ENGINE_VERSION = '0.2.0';
-export const RULES_VERSION = 'rules/2';
+export const ENGINE_VERSION = '0.3.0';
+export const RULES_VERSION = 'rules/3';
 export const RECORD_SCHEMA = 'blackwall.run/2';
 
 export const ACTIONS = ['wait', 'inspect', 'restrict', 'quarantine', 'suspend', 'restore', 'release', 'request_review'] as const;

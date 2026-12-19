@@ -4,7 +4,7 @@ export interface Args {
   flags: Map<string, string | true>;
 }
 
-const BOOL_FLAGS = new Set(['mock-provider', 'help', 'verbose', 'json']);
+const BOOL_FLAGS = new Set(['mock-provider', 'help', 'verbose', 'json', 'coordinated']);
 
 export function parseArgs(argv: string[]): Args {
   const [cmd = 'help', ...rest] = argv;

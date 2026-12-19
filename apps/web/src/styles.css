@@ -67,6 +67,7 @@ input.narrow { width: 5em; }
 .cols h4 { margin: 8px 0 2px; font-size: .85rem; color: var(--muted); }
 .scroll { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .scroll.tall { max-height: 420px; }
+.opp-plays { margin-top: 8px; }
 .feed { max-height: 220px; }
 .grp { margin: 4px 0; }
 button.grphead { font-weight: 600; text-decoration: none; min-height: 28px; }

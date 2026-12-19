@@ -126,6 +126,52 @@ describe('branching via the API', () => {
   });
 });
 
+describe('opposition', () => {
+  it('keeps scenario details in the observer view and preserves them across persistence', async () => {
+    const catalog = await api(srv, 'GET', '/api/scenarios');
+    expect(catalog.status).toBe(200);
+    expect(catalog.json).toMatchObject({ difficulties: ['easy', 'normal', 'hard', 'progressive'], opponents: ['scripted', 'random', 'adaptive'] });
+    expect(catalog.json.scenarios).toContainEqual({ id: 'compound-storm' });
+    expect(catalog.json.scenarios.every((scenario: object) => Object.keys(scenario).join() === 'id')).toBe(true);
+    const setup = { seed: 42, defender: 'adaptive', org: GEN, opposition: { scenario: 'compound-storm' } };
+    expect((await api(srv, 'POST', '/api/runs', { ...setup, opposition: { ...setup.opposition, opponent: 'model' } })).status).toBe(400);
+    expect((await api(srv, 'POST', '/api/runs', { ...setup, opposition: { ...setup.opposition, label: 'unexpected' } })).status).toBe(400);
+    const created = await api(srv, 'POST', '/api/runs', setup);
+    expect(created.status).toBe(201);
+    const path = `/api/runs/${created.json.id}`;
+    await api(srv, 'POST', `${path}/begin-incident`);
+    await stepN(srv, created.json.id, 8);
+    const observer = await api(srv, 'GET', `${path}?view=observer`);
+    const summary = observer.json.opposition;
+    expect(summary).toMatchObject({ scenario: 'compound-storm', mode: 'coordinated' });
+    expect(summary.plays.length).toBeGreaterThan(0);
+    const defender = await api(srv, 'GET', `${path}?view=defender`);
+    const snapshot = await api(srv, 'GET', `${path}/snapshot?tick=8&view=defender`);
+    expect(snapshot.status).toBe(200);
+    for (const result of [defender, snapshot]) {
+      expect(result.json).not.toHaveProperty('opposition');
+      expect(result.text).not.toContain('compound-storm');
+      expect(result.text).not.toContain(summary.label);
+      expect(result.text).not.toContain(summary.plays[0].cardId);
+    }
+    const saved = await api(srv, 'POST', `${path}/save`);
+    expect(saved.status).toBe(201);
+    const loaded = await api(srv, 'POST', `/api/saves/${saved.json.id}/load`);
+    expect(loaded.status).toBe(201);
+    expect((await api(srv, 'GET', `/api/runs/${loaded.json.id}?view=observer`)).json.opposition).toEqual(summary);
+    const branch = await api(srv, 'POST', `${path}/branch`, { atTick: 8, defender: 'none' });
+    expect(branch.status).toBe(201);
+    expect((await api(srv, 'GET', `/api/runs/${branch.json.id}?view=observer`)).json.opposition).toEqual(summary);
+
+    const exported = await api(srv, 'GET', `${path}/export`);
+    expect(exported.status).toBe(200);
+    expect(exported.json.opposition).toEqual(summary);
+    const tampered = { ...exported.json, opposition: { ...summary, harmDealt: summary.harmDealt + 1 } };
+    expect((await api(srv, 'POST', '/api/import', tampered)).json.error).toBe('replay_mismatch');
+    expect((await api(srv, 'POST', '/api/import', exported.json)).status).toBe(201);
+  });
+});
+
 describe('import / export', () => {
   async function completeRun(): Promise<{ id: string; record: any }> {
     const id = (await api(srv, 'POST', '/api/runs', { seed: 42, defender: 'adaptive', org: GEN })).json.id as string;

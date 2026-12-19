@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HIDDEN_CODENAME, Run, checkDecision, createPolicyDecider, generateOrg, type Decider, type DefenderProjection } from '@blackwall/core';
+import { HIDDEN_CODENAME, Run, checkDecision, createPolicyDecider, generateOrg, resolveOpposition, type Decider, type DefenderProjection } from '@blackwall/core';
 import { COMPACT_ABOVE, PROMPT_VERSION, buildJsonSchema, buildPrompt, compactProjection } from '../src/index';
 
 /** Documented bound: a 200-asset compact prompt (system + user JSON, chars/4) stays under this many estimated tokens. */
@@ -16,6 +16,23 @@ async function collect(opts: { org?: ReturnType<typeof generateOrg>; kind?: 'ada
 
 describe('prompt/3', () => {
   it('version is bumped', () => expect(PROMPT_VERSION).toBe('prompt/3'));
+
+  it('keeps Phase 03 scenario, actor and card metadata out of defender prompts', async () => {
+    const cfg = resolveOpposition({ scenario: 'adaptive-duel' });
+    cfg.actors[0]!.id = 'actor-sentinel';
+    const inner = createPolicyDecider('adaptive');
+    const prompts: string[] = [];
+    const decider: Decider = { ...inner, decide: (p, s) => (prompts.push(JSON.stringify(buildPrompt(p))), inner.decide(p, s)) };
+    const run = new Run({ seed: 41, incidentAt: 5, decider, opposition: cfg });
+    await run.runToEnd();
+    const hidden = run.record().opposition!;
+    expect(hidden.plays.some((p) => p.actorId === 'actor-sentinel')).toBe(true);
+    expect(prompts.length).toBeGreaterThan(0);
+    const serialized = prompts.join('');
+    for (const value of ['actor-sentinel', hidden.scenario, hidden.label, ...hidden.plays.flatMap((p) => [p.cardId, p.zoneId])]) {
+      expect(serialized).not.toContain(value);
+    }
+  });
 
   it('first-contact payload (<= 30 assets) is byte-identical to the prompt/2 snapshot', async () => {
     const snap = JSON.parse(readFileSync(new URL('./fixtures/prompt2-fc-snapshot.json', import.meta.url), 'utf8')) as string[];

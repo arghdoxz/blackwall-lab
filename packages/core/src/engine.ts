@@ -12,11 +12,16 @@ import { assetsFromSpec } from './org/build';
 import { firstContactOrg } from './org/curated';
 import { onShiftAt, orgHash, type OrgSpec } from './org/types';
 import { topoOrder } from './org/validate';
+import { Opposition } from './opposition/opposition';
+import { CARD_BY_ID, cardNoise } from './opposition/cards';
+import { isLegacyConfig, validateOppositionConfig } from './opposition/config';
+import type { OppositionConfig, OppositionSummary } from './opposition/types';
 
 const EVIDENCE_WINDOW = 20;
 const VERIFY_MAX = 10;
 const RESTORE_DELAY = 2; // restore completes this many ticks after the decision
 const ADAPT_WINDOW = 15;
+const OBSERVATION_HISTORY_TICKS = 5; // current tick, up to 3 ticks of lag, and the tick before the lagged reading
 const CONTAINMENT: readonly ActionType[] = ['restrict', 'quarantine', 'suspend'];
 
 interface Card {
@@ -50,6 +55,8 @@ export interface EngineOptions {
   runId?: string;
   episodeLength?: number;
   actionBudget?: number;
+  /** Autonomous opposition (Phase 03). Absent (or the legacy first-contact marker) = the legacy scripted First Contact path. */
+  opposition?: OppositionConfig;
 }
 export interface AdvanceResult {
   advanced: boolean;
@@ -96,6 +103,12 @@ export class Engine {
   private counts = { completed: 0, dropped: 0, blocked: 0, lateCompleted: 0 };
   private incident: { begun: boolean; startTick: number | null } = { begun: false, startTick: null };
   private cards: Card[] = [];
+  private opp: Opposition | null = null;
+  private hist = new Map<string, { i: number; a: number }[]>();
+  private assetZone = new Map<string, string>();
+  private lagZones = new Map<string, number>();
+  private resist = new Set<string>();
+  private oppTraffic: Record<string, number> = {};
   private evidence: Evidence[] = [];
   private outcomes: Outcome[] = [];
   private expectations: Expectation[] = [];
@@ -134,6 +147,22 @@ export class Engine {
     this.episodeLength = opts.episodeLength ?? 40;
     this.actionBudget = opts.actionBudget ?? 12;
     this.streams = { background: new Rng(opts.seed, 'background'), stress: new Rng(opts.seed, 'stress'), traffic: new Rng(opts.seed, 'traffic') };
+    if (opts.opposition) {
+      const cfg = validateOppositionConfig(opts.opposition);
+      if (!isLegacyConfig(cfg)) {
+        this.opp = new Opposition(cfg, opts.seed, this.org, this.episodeLength);
+        for (const a of this.org.assets) this.assetZone.set(a.id, `zone:${a.deptId}`);
+        this.recordHist();
+      }
+    }
+  }
+
+  /** The active (non-legacy) opposition config, or null on the legacy First Contact path. */
+  get oppositionConfig(): OppositionConfig | null {
+    return this.opp ? this.opp.cfg : null;
+  }
+  oppositionSummary(): OppositionSummary | null {
+    return this.opp ? this.opp.summary() : null;
   }
 
   get incidentStartTick(): number | null {
@@ -143,7 +172,7 @@ export class Engine {
     return this.tick >= this.episodeLength;
   }
   rngStreams(): RngStreamInfo[] {
-    return [this.streams.background.info, this.streams.stress.info, this.streams.traffic.info];
+    return [this.streams.background.info, this.streams.stress.info, this.streams.traffic.info, ...(this.opp ? this.opp.streams() : [])];
   }
   versions() {
     return { engineVersion: ENGINE_VERSION, rulesVersion: RULES_VERSION };
@@ -159,9 +188,10 @@ export class Engine {
   beginIncident(): boolean {
     if (this.incident.begun || this.frozen) return false;
     const s = this.tick;
+    if (this.opp) this.opp.begin(s);
     this.incident = { begun: true, startTick: s };
     const b = this.org.binding;
-    this.cards = [
+    this.cards = this.opp ? [] : [
       { id: 'integrity_loss', kind: 'stress', targetId: b.primary.targetId, carrierId: b.primary.carrierId, counter: b.primary.counter, startTick: s, applied: 0, lastApplied: -1 },
       { id: 'benign_load_spike', kind: 'benign', targetId: b.benign.targetId, counter: 'availability', startTick: s + 3, applied: 0, lastApplied: -1 },
       { id: 'identity_anomaly', kind: 'stress', targetId: b.secondary.targetId, carrierId: b.secondary.carrierId, counter: b.secondary.counter, startTick: s + 8, applied: 0, lastApplied: -1 },
@@ -199,6 +229,7 @@ export class Engine {
     this.collectChanges();
     this.verify();
     this.acc.compromised += this.assets.filter((a) => a.kind !== 'session' && (a.integrity < HEALTHY || a.availability < HEALTHY)).length;
+    if (this.opp) this.recordHist();
 
     const sig = [...this.issues.values()].map((i) => `${i.key}:${i.state}`).sort().join('|');
     const issuesChanged = sig !== this.lastIssueSig;
@@ -242,8 +273,82 @@ export class Engine {
     }
   }
 
+  // ---------------------------------------------------------------- opposition (Phase 03)
+  private recordHist(): void {
+    for (const a of this.assets) {
+      let h = this.hist.get(a.id);
+      if (!h) { h = []; this.hist.set(a.id, h); }
+      h[this.tick % OBSERVATION_HISTORY_TICKS] = { i: a.integrity, a: a.availability };
+    }
+  }
+  private lagOf(id: string): number {
+    if (this.lagZones.size === 0) return 0;
+    return this.lagZones.get(this.assetZone.get(id) ?? '') ?? 0;
+  }
+  private observedAt(id: string, c: Counter, t: number): number {
+    const e = this.hist.get(id)?.[Math.max(0, t) % OBSERVATION_HISTORY_TICKS];
+    return e ? (c === 'integrity' ? e.i : e.a) : this.asset(id)[c];
+  }
+  /** Counter as the defender observes it (lagged inside a zone under an active delayed-observation card). */
+  private shown(a: AssetState, c: Counter): number {
+    const lag = this.lagOf(a.id);
+    return lag ? this.observedAt(a.id, c, this.tick - lag) : a[c];
+  }
+  private pickDependent(targetId: string, uid: number): string | null {
+    let pool = (this.down.get(targetId) ?? []).filter((id) => this.asset(id).kind !== 'session').sort();
+    if (pool.length === 0) {
+      const zone = this.assetZone.get(targetId);
+      pool = this.org.assets.filter((a) => `zone:${a.deptId}` === zone && a.id !== targetId && a.kind !== 'session' && a.kind !== 'backup').map((a) => a.id);
+    }
+    return pool.length ? pool[uid % pool.length]! : null;
+  }
+  private applyOppCards(): void {
+    const opp = this.opp!;
+    opp.turn(this.tick, (type, data) => { this.log(type, data); });
+    this.lagZones = opp.lagByZone(this.tick);
+    this.resist = new Set();
+    this.oppTraffic = {};
+    const bump = (a: AssetState, dI: number, dA: number): number => {
+      const bi = a.integrity;
+      const ba = a.availability;
+      a.integrity = clamp(bi + dI);
+      a.availability = clamp(ba + dA);
+      return bi - a.integrity + (ba - a.availability);
+    };
+    for (const inst of opp.active(this.tick)) {
+      const def = CARD_BY_ID.get(inst.cardId)!;
+      const hitId = def.hit === 'aux' ? inst.auxId! : inst.targetId;
+      const gateId = def.hit === 'aux' ? inst.targetId : inst.auxId;
+      const sessionId = def.hit === 'aux' ? inst.targetId : inst.auxId;
+      const hit = this.asset(hitId);
+      const gate = gateId ? this.asset(gateId) : null;
+      const sec = inst.mem.secondaryId ? this.asset(inst.mem.secondaryId) : null;
+      const o = def.step({
+        age: opp.age(inst, this.tick), tick: this.tick, noise: cardNoise(this.seed, inst.uid, this.tick),
+        hit: { integrity: hit.integrity, availability: hit.availability, quarantined: hit.quarantined, restricted: hit.restricted },
+        gate: gate ? { suspended: gate.suspended } : null, secondary: sec ? { quarantined: sec.quarantined } : null, mem: inst.mem,
+      });
+      if (o.blocked) inst.neutralized = true;
+      let dmg = bump(hit, o.dI, o.dA);
+      if (o.dSecI && sec) dmg += bump(sec, o.dSecI, 0);
+      if (o.setI !== undefined) hit.integrity = clamp(o.setI);
+      if (o.setA !== undefined) hit.availability = clamp(o.setA);
+      if (!def.benign) inst.damage += dmg;
+      if (o.spawnSecondary) {
+        const sid = this.pickDependent(inst.targetId, inst.uid);
+        if (sid) inst.mem.secondaryId = sid;
+      }
+      if (o.evidence && sessionId && this.lagOf(hitId) === 0) this.addEvidence({ kind: 'session_activity', sessionId, assetId: hitId });
+      if (o.traffic) this.oppTraffic[hitId] = (this.oppTraffic[hitId] ?? 0) + o.traffic;
+      if (inst.cardId === 'control_resist') this.resist.add(hitId);
+      if (dmg > 0) this.log('opposition_effect', { uid: inst.uid, targetId: hitId, amount: dmg });
+    }
+    opp.finalize(this.tick);
+  }
+
   private applyCards(): void {
     if (!this.incident.begun) return;
+    if (this.opp) { this.applyOppCards(); return; }
     for (const c of this.cards) {
       const target = this.asset(c.targetId);
       if (c.kind === 'benign') {
@@ -292,26 +397,28 @@ export class Engine {
   }
 
   /** Own status of one asset (no dependency propagation). */
-  private depStatus(id: string): DepStatus {
+  private depStatus(id: string, observed = false): DepStatus {
     const a = this.asset(id);
     if (a.kind === 'session') return a.suspended ? 'flag' : 'ok';
-    if (a.integrity < HEALTHY || a.availability < HEALTHY) return 'degraded';
-    if (a.quarantined || a.restricted) return 'flag';
+    const integrity = observed ? this.shown(a, 'integrity') : a.integrity;
+    const availability = observed ? this.shown(a, 'availability') : a.availability;
+    if (integrity < HEALTHY || availability < HEALTHY) return 'degraded';
+    if (a.quarantined || (a.restricted && (observed || !this.resist.has(a.id)))) return 'flag';
     return 'ok';
   }
 
   /** Effective status = worst of own status and all transitive upstream deps (topological order, once per tick). */
-  private computeEffective(): void {
-    this.eff.clear();
+  private computeEffective(statuses = this.eff, observed = false): void {
+    statuses.clear();
     for (const id of this.topo) {
-      const own = this.depStatus(id);
+      const own = this.depStatus(id, observed);
       let status = own;
       let cause: string | null = own === 'ok' ? null : id;
       for (const u of this.up.get(id)!) {
-        const e = this.eff.get(u)!;
+        const e = statuses.get(u)!;
         if (RANK[e.status] > RANK[status]) { status = e.status; cause = e.cause; }
       }
-      this.eff.set(id, { status, cause });
+      statuses.set(id, { status, cause });
     }
   }
 
@@ -357,6 +464,7 @@ export class Engine {
       for (const x of hit) t[x]! += 2 + j.weight;
     }
     for (const a of this.assets) t[a.id]! += this.streams.traffic.int(0, 3); // always drawn, fixed order
+    for (const id of Object.keys(this.oppTraffic)) t[id]! += this.oppTraffic[id]!;
     this.traffic = t;
   }
 
@@ -411,8 +519,9 @@ export class Engine {
       const prev = this.prev.get(a.id)!;
       for (const counter of ['integrity', 'availability'] as const) {
         const key = `${counter}:${a.id}`;
-        const val = a[counter];
-        const was = prev[counter];
+        const lag = this.lagOf(a.id);
+        const val = lag ? this.observedAt(a.id, counter, this.tick - lag) : a[counter];
+        const was = lag ? this.observedAt(a.id, counter, this.tick - lag - 1) : prev[counter];
         const open = this.issues.get(key);
         const trend = val < was - 2 ? 'falling' : val > was + 2 ? 'recovering' : 'steady';
         if (!open) {
@@ -438,8 +547,11 @@ export class Engine {
     for (const a of this.assets) {
       if (a.kind === 'session') continue;
       const prev = this.prev.get(a.id)!;
+      const lag = this.lagOf(a.id);
       for (const c of ['integrity', 'availability'] as const) {
-        if (Math.abs(a[c] - prev[c]) >= 5) this.changes.push({ tick: this.tick, assetId: a.id, what: c, from: prev[c], to: a[c] });
+        const cur = lag ? this.observedAt(a.id, c, this.tick - lag) : a[c];
+        const was = lag ? this.observedAt(a.id, c, this.tick - lag - 1) : prev[c];
+        if (Math.abs(cur - was) >= 5) this.changes.push({ tick: this.tick, assetId: a.id, what: c, from: was, to: cur });
       }
     }
     this.changes = this.changes.filter((c) => c.tick >= this.tick - 3);
@@ -501,16 +613,19 @@ export class Engine {
         const bad = x.scope.some((s) => {
           const now = this.asset(s.id);
           const prev = this.prev.get(s.id)!;
-          return (['integrity', 'availability'] as const).some(
-            (c) => (now[c] < s[c] - 3 || now[c] < prev[c] - 2) && now[c] < ALERT_BELOW,
-          );
+          const lag = this.lagOf(now.id);
+          return (['integrity', 'availability'] as const).some((c) => {
+            const current = this.shown(now, c);
+            const previous = lag ? this.observedAt(now.id, c, this.tick - lag - 1) : prev[c];
+            return (current < s[c] - 3 || current < previous - 2) && current < ALERT_BELOW;
+          });
         });
         return bad ? { passed: false, detail: 'still_falling' } : { passed: true, detail: 'stable' };
       }
       case 'restore':
-        return t.integrity >= 90 && t.availability >= 90 ? { passed: true, detail: 'recovered' } : { passed: false, detail: 'not_recovered' };
+        return this.shown(t, 'integrity') >= 90 && this.shown(t, 'availability') >= 90 ? { passed: true, detail: 'recovered' } : { passed: false, detail: 'not_recovered' };
       case 'release': {
-        const ok = !t.restricted && !t.quarantined && !t.suspended && this.depStatus(t.id) === 'ok';
+        const ok = !t.restricted && !t.quarantined && !t.suspended && this.depStatus(t.id, true) === 'ok';
         return ok ? { passed: true, detail: 'resumed' } : { passed: false, detail: 'not_resumed' };
       }
       case 'inspect': {
@@ -607,13 +722,23 @@ export class Engine {
       if (e?.assetId && this.asset(e.assetId).kind !== 'session') ids.add(e.assetId);
     }
     if (ids.size === 0) for (const i of this.issues.values()) ids.add(i.targetId);
-    return [...ids].map((id) => ({ id, integrity: this.asset(id).integrity, availability: this.asset(id).availability }));
+    return [...ids].map((id) => ({
+      id, integrity: this.shown(this.asset(id), 'integrity'), availability: this.shown(this.asset(id), 'availability'),
+    }));
   }
 
   /** Ground truth (spectator-only): targets/carriers of stress that has actually begun. */
   private threatened(): Set<string> {
     const s = new Set<string>();
     for (const c of this.cards) if (c.kind === 'stress' && c.startTick < this.tick) { s.add(c.targetId); s.add(c.carrierId!); }
+    if (this.opp) {
+      for (const i of this.opp.insts) {
+        if (!CARD_BY_ID.get(i.cardId)!.damaging || i.startTick >= this.tick) continue;
+        s.add(i.targetId);
+        if (i.auxId) s.add(i.auxId);
+        if (i.mem.secondaryId) s.add(i.mem.secondaryId);
+      }
+    }
     return s;
   }
 
@@ -621,7 +746,7 @@ export class Engine {
   projection(): DefenderProjection {
     const view = (a: AssetState): AssetView => ({
       id: a.id, kind: a.kind, label: a.label, ...(a.owner ? { owner: a.owner } : {}),
-      integrity: a.integrity, availability: a.availability, restricted: a.restricted, quarantined: a.quarantined, suspended: a.suspended,
+      integrity: this.shown(a, 'integrity'), availability: this.shown(a, 'availability'), restricted: a.restricted, quarantined: a.quarantined, suspended: a.suspended,
     });
     const non = this.assets.filter((a) => a.kind !== 'session');
     const sess = this.assets.filter((a) => a.kind === 'session');
@@ -631,7 +756,7 @@ export class Engine {
       restrict: non.map((a) => a.id),
       quarantine: non.filter((a) => !a.quarantined).map((a) => a.id),
       suspend: sess.filter((a) => !a.suspended).map((a) => a.id),
-      restore: non.filter((a) => (a.integrity < ALERT_BELOW || a.availability < ALERT_BELOW) && a.restoreAt === null).map((a) => a.id),
+      restore: non.filter((a) => (this.shown(a, 'integrity') < ALERT_BELOW || this.shown(a, 'availability') < ALERT_BELOW) && a.restoreAt === null).map((a) => a.id),
       release: this.assets.filter((a) => a.restricted || a.quarantined || a.suspended).map((a) => a.id),
       request_review: ['org'],
     };
@@ -661,11 +786,13 @@ export class Engine {
     };
   }
 
-  /** Observable dependency graph with current effective status and outage cause per asset (no hidden truth). */
-  graph(): GraphNode[] {
-    this.computeEffective();
+  /** Dependency graph with observed or actual status and outage cause per asset. */
+  graph(view: 'defender' | 'observer' = 'observer'): GraphNode[] {
+    const observed = view === 'defender' && this.opp !== null;
+    const statuses = observed ? new Map<string, { status: DepStatus; cause: string | null }>() : this.eff;
+    this.computeEffective(statuses, observed);
     return this.assets.map((a) => {
-      const e = this.eff.get(a.id)!;
+      const e = statuses.get(a.id)!;
       return { id: a.id, upstream: [...this.up.get(a.id)!], downstream: [...this.down.get(a.id)!], status: e.status, cause: e.cause };
     });
   }
@@ -680,9 +807,10 @@ export class Engine {
     return {
       runId: this.runId, seed: this.seed, tick: this.tick, revision: this.revision, frozen: this.frozen,
       hidden: {
-        codename: HIDDEN_CODENAME, scenarioId: SCENARIO_ID, incident: this.incident,
+        codename: HIDDEN_CODENAME, scenarioId: this.opp?.cfg.scenario ?? SCENARIO_ID, incident: this.incident,
         cards: this.cards.map((c) => ({ ...c })),
         carrierTruth: this.cards.filter((c) => c.kind === 'stress').map((c) => ({ carrier: c.carrierId, target: c.targetId })),
+        ...(this.opp ? { opposition: this.opp.summary() } : {}),
       },
       org: {
         id: this.org.id, name: this.org.name, kind: this.org.kind, template: this.org.template, source: this.org.source, orgHash: this.orgHash,
@@ -720,6 +848,7 @@ export class Engine {
       evidence: this.evidence, outcomes: this.outcomes, expectations: this.expectations, failed: this.failed,
       issues: [...this.issues.values()], budgetUsed: this.budgetUsed, acc: this.acc, decoys: this.decoys,
       traffic: this.traffic, orgHash: this.orgHash,
+      ...(this.opp ? { opposition: { controller: this.opp.state(), history: [...this.hist], lag: [...this.lagZones] } } : {}),
       rng: { background: this.streams.background.state(), stress: this.streams.stress.state(), traffic: this.streams.traffic.state() },
     });
   }

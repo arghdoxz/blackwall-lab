@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityFeed, OrgPanel, OrgPicker, type OrgPick } from './Org';
+import { OppositionPanel, OppositionPicker } from './Opposition';
 import { FixturePanel, SavesPanel } from './Saves';
 import { useSnapshots } from './snapshots';
-import { api, ApiError, type CompareRow, type DefenderKind, type ProviderTestResult, type RunView, type Snapshot, type Status, type TimelineEvent, type View } from './api';
+import { api, ApiError, type CompareRow, type DefenderKind, type OppositionSelection, type ProviderTestResult, type RunView, type Snapshot, type Status, type TimelineEvent, type View } from './api';
 
 const DEFENDERS: { value: DefenderKind; label: string }[] = [
   { value: 'none', label: 'None (no defender)' },
@@ -40,7 +41,8 @@ export function App() {
   const [useMock, setUseMock] = useState(false);
   const [view, setView] = useState<View>('defender');
   const [runId, setRunId] = useState<string | null>(null);
-  const [run, setRun] = useState<RunView | null>(null);
+  const [loadedRun, setRun] = useState<RunView | null>(null);
+  const run = loadedRun?.view === view && loadedRun.id === runId ? loadedRun : null;
   const [err, setErr] = useState<string | null>(null);
   const [test, setTest] = useState<ProviderTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -48,21 +50,29 @@ export function App() {
   const [selected, setSelected] = useState<number | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [orgPick, setOrgPick] = useState<OrgPick>({ choice: { preset: 'first-contact' }, error: null });
+  const [opposition, setOpposition] = useState<OppositionSelection>({ scenario: 'first-contact' });
   const viewRef = useRef(view);
+  const runIdRef = useRef(runId);
   viewRef.current = view;
+  runIdRef.current = runId;
 
-  const refresh = useCallback(async (id: string | null = runId) => {
-    if (!id) return;
+  const refresh = useCallback(async () => {
+    if (!runId) return;
+    const requestedView = viewRef.current;
     try {
-      setRun(await api.run(id, viewRef.current));
+      const next = await api.run(runId, requestedView);
+      if (viewRef.current !== requestedView || runIdRef.current !== runId) return;
+      setRun(next);
       setErr(null);
-    } catch (e) { setErr(msg(e)); }
+    } catch (e) {
+      if (viewRef.current === requestedView && runIdRef.current === runId) setErr(msg(e));
+    }
   }, [runId]);
   const refreshCompare = useCallback(() => { api.compare().then((r) => setCompare(r.rows)).catch(() => undefined); }, []);
 
   useEffect(() => { api.status().then(setStatus).catch((e) => setErr(msg(e))); refreshCompare(); }, [refreshCompare]);
   useEffect(() => { void refresh(); }, [view, refresh]);
-  const busy = run ? run.activity !== 'idle' : false;
+  const busy = loadedRun?.id === runId && loadedRun.activity !== 'idle';
   useEffect(() => {
     if (!runId || !busy) return;
     const t = setInterval(() => { void refresh(); }, 500);
@@ -79,9 +89,8 @@ export function App() {
     if (!Number.isInteger(s) || s < 0 || s > 4294967295) return setErr('Seed must be a whole number from 0 to 4294967295.');
     if (orgPick.error || !orgPick.choice) return setErr(orgPick.error ?? 'Choose a valid organization.');
     try {
-      const r = await api.createRun(s, defender, useMock, orgPick.choice);
+      const r = await api.createRun(s, defender, useMock, orgPick.choice, opposition);
       setRunId(r.id); setSelected(null); setErr(null);
-      setRun(await api.run(r.id, viewRef.current));
     } catch (e) { setErr(msg(e)); }
   };
   const runTest = async () => {
@@ -101,7 +110,7 @@ export function App() {
   };
   const events = run ? run.events.filter((e) => showAll || DECISION_TYPES.has(e.type)) : [];
   const sel = run && selected !== null ? run.events.find((e) => e.seq === selected) ?? null : null;
-  const scenarioLabel = view === 'observer' && run ? run.org.name : 'scenario hidden from defender';
+  const scenarioLabel = run?.opposition?.label ?? 'First Contact';
 
   return (
     <div className="app">
@@ -115,6 +124,7 @@ export function App() {
         <section aria-labelledby="h-setup" className="panel">
           <h2 id="h-setup">Run setup</h2>
           <OrgPicker disabled={busy} onChange={setOrgPick} />
+          <OppositionPicker disabled={busy} selection={opposition} onChange={setOpposition} />
           <label>Seed <input inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value)} disabled={busy} /></label>
           <label>Defender
             <select value={defender} onChange={(e) => setDefender(e.target.value as DefenderKind)} disabled={busy}>
@@ -173,13 +183,14 @@ export function App() {
               <label><input type="radio" name="view" checked={view === 'observer'} onChange={() => setView('observer')} /> Observer view</label>
             </fieldset>
             {view === 'observer'
-              ? <p className="observer-banner" role="note">◆ Observer — not visible to defender. Ground truth shown. Scenario: {scenarioLabel}.</p>
+              ? <p className="observer-banner" role="note">◆ Observer — ground truth shown.{run && ` Scenario: ${scenarioLabel}.`}</p>
               : <p className="muted small">Defender view shows only what the defender is allowed to know.</p>}
           </div>
           {run?.error && <p className="bad">Run error: {run.error}</p>}
         </section>
 
         {run && <ActivityFeed run={run} />}
+        {view === 'observer' && run?.opposition && <OppositionPanel opposition={run.opposition} />}
         {run && <OrgPanel run={run} />}
 
         <section aria-labelledby="h-assets" className="panel">

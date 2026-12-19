@@ -1,4 +1,4 @@
-# Blackwall Lab runbook (Phase 02)
+# Blackwall Lab runbook (Phase 03)
 
 Offline numerical defence game. Nothing here touches a real system. Models only return one JSON decision, which is validated against enums.
 
@@ -44,6 +44,17 @@ npx tsx tools/bench-org.ts                        # size / time / prompt benchma
 ```
 Org options: `--org first-contact|generated`, `--org-seed N`, `--size 12..1000` (presets 12/50/200), `--template finance|healthcare-admin|manufacturing|software`.
 
+## Opposition episodes and fixed traces
+
+```powershell
+npx blackwall episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive
+npx blackwall run --seed 41 --scenario adaptive-duel --defender none --out runs/duel.json
+npx blackwall trace runs/duel.json --out runs/duel-trace.json
+npx blackwall compare --seed 41 --scenario adaptive-duel --trace runs/duel-trace.json --defenders none,adaptive
+```
+
+Omit opposition options for the legacy First Contact run. Choose scenario presets with `--scenario` and override them using `--difficulty easy|normal|hard|progressive`, `--opponent scripted|random|adaptive`, or `--coordinated` to require a shared budget. Add `--json` to `episodes` for machine-readable outcomes. Reuse the same scenario, seed, organization, difficulty, coordination, and incident tick to compare defenders against an extracted trace. Adaptive matches can produce different choices as each actor receives feedback.
+
 ## Saves, data and import
 - Saves are stored in SQLite at `data/blackwall.sqlite` (git-ignored). Set `BLACKWALL_DATA_DIR` to use another folder. To reset all saves, stop the server and delete that file.
 - Loading a save replays the record and verifies its hash, so a loaded run can continue.
@@ -64,3 +75,4 @@ Run records are saved under `runs/`, which git ignores.
 5. **Organization:** pick First Contact or Generated (size, template and org seed) before you click Start. The Organization panel shows departments, staff on shift, jobs, assets and traffic, plus a dependency trace. The activity feed shows normal work before the incident begins.
 6. **Saves panel:** Save run, Load (also after a restart), Branch from tick N with a defender, Export (download) and Import a .json record. The **Isolation fixture** panel shows whether the sandbox is supported and runs the validation.
 7. The compare table shows the latest completed run for each defender, labelled RULES, LIVE or MOCK. MOCK never counts as live inference.
+8. For an opposition smoke test, select **Compound storm** and **Adaptive rules**, click **Start**, step once, then click **Begin incident** and **Run to end**. Select **Observer view** to see the shared budget, actor outcomes, and played cards. Switch to **Defender view** to check that the opposition panel disappears.

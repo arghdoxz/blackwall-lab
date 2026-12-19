@@ -10,3 +10,4 @@ export { replayRecord, migrateRecord, legacyDigest, LEGACY_SCHEMA, type ReplayRe
 export * from './org';
 export { branchRun, BranchError, lastRecordedTick, type BranchOptions, type BranchErrorCode } from './branch';
 export type { RunLineage } from './run';
+export * from './opposition';
