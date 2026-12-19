@@ -11,3 +11,5 @@ export * from './org';
 export { branchRun, BranchError, lastRecordedTick, type BranchOptions, type BranchErrorCode } from './branch';
 export type { RunLineage } from './run';
 export * from './opposition';
+export * from './harness';
+export * from './lessons';

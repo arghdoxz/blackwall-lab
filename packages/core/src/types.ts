@@ -178,6 +178,8 @@ export interface DefenderProjection {
   work: { completed: number; blocked: number; dropped: number };
   /** Requests served per asset this tick (observable load). */
   traffic: Record<string, number>;
+  organizationGraph?: { assetId: string; upstream: string[] }[];
+  episodeHistory?: { tick: number; result: 'passed' | 'failed'; action: ActionType; targetId: string }[];
 }
 
 // ---- Decider contract (shared by rule policies, model providers, replay) ----
@@ -197,13 +199,15 @@ export interface DecisionResult {
   sanitizedResponse?: unknown;
   attempts: number;
   reportedModel?: string;
+  origin?: Origin;
+  roles?: import('./harness').RoleAudit[];
 }
 export interface Decider {
   origin: Origin;
   promptVersion?: string;
   /** 'live' | 'mock' | 'rules' | 'replay' */
   source: string;
-  decide(projection: DefenderProjection, signal: AbortSignal): Promise<DecisionResult> | DecisionResult;
+  decide(projection: DefenderProjection, signal: AbortSignal, debug?: unknown): Promise<DecisionResult> | DecisionResult;
 }
 
 export interface Metrics {

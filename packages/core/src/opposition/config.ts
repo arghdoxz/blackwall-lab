@@ -11,7 +11,7 @@ export const traceSchema = z.object({ plays: z.array(tracePlaySchema).max(500) }
 export const actorConfigSchema = z
   .object({
     id: z.string().regex(ACTOR_ID),
-    policy: z.enum(ACTOR_POLICIES), // 'model' is reserved and therefore rejected
+    policy: z.enum(ACTOR_POLICIES),
     budget: z.number().int().min(0).max(200),
     families: z.array(z.enum(CARD_FAMILIES as unknown as [string, ...string[]])).max(12).optional(),
   })

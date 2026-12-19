@@ -54,11 +54,13 @@ export async function branchRun(parentInput: RunRecord, atTick: number, decider:
     runId,
     config: { ...parent.config, incidentAtTick: s !== null && s <= atTick ? s : null },
     decisions: prefixDecisions,
+    ...(parent.oppositionDecisions ? { oppositionDecisions: parent.oppositionDecisions.filter((decision) => decision.tick <= atTick) } : {}),
   };
   const res = await replayRecord(prefix, { untilTick: atTick, ...(opts.org ? { org: opts.org } : {}), ...(opts.onTick ? { onTick: opts.onTick } : {}) });
   if (!res.match) throw new BranchError('prefix_mismatch', `prefix replay does not match parent at tick ${atTick}: ${res.desync ?? 'hash differs'}`);
   const run = res.run;
   run.restoreDecisions(prefixDecisions);
+  run.restoreOpposition(prefix.oppositionDecisions ?? []);
   run.setLineage({ parentRunId: parent.runId, parentRecordHash: hashState({ runId: parent.runId, final: parent.finalStateHash }), branchTick: atTick, parentHashAtTick: expected });
   run.handoff(decider, opts.defenderKind);
   return { run, prefixHash: res.actualHash };

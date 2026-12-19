@@ -2,8 +2,7 @@
 export const DIFFICULTIES = ['easy', 'normal', 'hard', 'progressive'] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
 
-/** 'model' is reserved for Phase 04 and rejected by config validation for now. */
-export const ACTOR_POLICIES = ['scripted', 'fixed-trace', 'random', 'adaptive'] as const;
+export const ACTOR_POLICIES = ['scripted', 'fixed-trace', 'random', 'adaptive', 'model'] as const;
 export type ActorPolicy = (typeof ACTOR_POLICIES)[number];
 
 export const SCENARIO_IDS = [
@@ -40,6 +39,7 @@ export interface OppositionSummary {
 
 /** What an actor may choose: an enumerated card and an abstract zone. Nothing else. */
 export interface Play { cardId: string; zoneId: string }
+export type ModelPlay = { status: 'choice'; play: Play } | { status: 'pass' | 'missed' | 'invalid' };
 export interface LegalPlay extends Play { cost: number }
 export interface HistoryEntry { tick: number; cardId: string; zoneId: string; cost: number; reward: number; neutralized: boolean }
 

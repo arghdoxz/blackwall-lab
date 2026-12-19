@@ -209,7 +209,11 @@ export class Engine {
     this.log('run_frozen', {});
   }
 
-  advance(): AdvanceResult {
+  oppositionModelTurns() {
+    return this.frozen || this.complete ? [] : this.opp?.modelTurns(this.tick + 1) ?? [];
+  }
+
+  advance(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>): AdvanceResult {
     if (this.frozen || this.complete) return { advanced: false, tick: this.tick, decisionNeeded: false, reason: this.frozen ? 'frozen' : 'complete' };
     this.tick++;
     this.revision++;
@@ -222,7 +226,7 @@ export class Engine {
     this.background();
     this.maintenance();
     this.completeRestores();
-    this.applyCards();
+    this.applyCards(modelPlays);
     this.processJobs();
     this.updateTraffic();
     this.updateIssues();
@@ -302,9 +306,9 @@ export class Engine {
     }
     return pool.length ? pool[uid % pool.length]! : null;
   }
-  private applyOppCards(): void {
+  private applyOppCards(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>): void {
     const opp = this.opp!;
-    opp.turn(this.tick, (type, data) => { this.log(type, data); });
+    opp.turn(this.tick, (type, data) => { this.log(type, data); }, modelPlays);
     this.lagZones = opp.lagByZone(this.tick);
     this.resist = new Set();
     this.oppTraffic = {};
@@ -346,9 +350,9 @@ export class Engine {
     opp.finalize(this.tick);
   }
 
-  private applyCards(): void {
+  private applyCards(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>): void {
     if (!this.incident.begun) return;
-    if (this.opp) { this.applyOppCards(); return; }
+    if (this.opp) { this.applyOppCards(modelPlays); return; }
     for (const c of this.cards) {
       const target = this.asset(c.targetId);
       if (c.kind === 'benign') {
@@ -743,6 +747,12 @@ export class Engine {
   }
 
   // ---------------------------------------------------------------- views
+  inspectedSessions(): string[] {
+    return [...new Set(this.evidence.flatMap((event) => event.kind === 'inspect_report' ? event.sessions ?? [] : []))];
+  }
+
+  observedOutcomes(): Outcome[] { return [...this.outcomes]; }
+
   projection(): DefenderProjection {
     const view = (a: AssetState): AssetView => ({
       id: a.id, kind: a.kind, label: a.label, ...(a.owner ? { owner: a.owner } : {}),

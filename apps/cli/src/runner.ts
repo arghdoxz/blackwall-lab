@@ -1,12 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Run, createPolicyDecider, type Decider, type OppositionConfig, type OppositionTrace, type OrgSpec, type RunRecord } from '@blackwall/core';
-import { OpenAICompatibleProvider, loadConfig, startMockProvider, type MockProvider, type ProviderConfig } from '@blackwall/providers';
+import { DEFENDERS, Run, createPolicyDecider, harnessSchema, type Decider, type DefenderKind, type HarnessConfig, type Lesson, type OppositionConfig, type OppositionTrace, type OrgSpec, type RunRecord } from '@blackwall/core';
+import { OpenAICompatibleProvider, ProviderScheduler, compatibleRoute, createHarness, loadConfig, startMockProvider, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 
 export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-export type DefenderKind = 'none' | 'playbook' | 'adaptive' | 'model';
-export const DEFENDERS: DefenderKind[] = ['none', 'playbook', 'adaptive', 'model'];
+export { DEFENDERS };
+export type { DefenderKind };
+const scheduler = new ProviderScheduler();
+export const needsModel = (kind: DefenderKind) => kind === 'model' || kind === 'specialists' || kind === 'multi-provider' || kind === 'hybrid';
 
 export interface ProviderSetup {
   config: ProviderConfig;
@@ -35,16 +37,24 @@ export interface RunOutcome {
   record: RunRecord;
 }
 
-export async function runOne(seed: number, kind: DefenderKind, opts: { incidentAt: number; org?: OrgSpec; opposition?: OppositionConfig | undefined; setup?: ProviderSetup; onProgress?: (msg: string) => void }): Promise<RunOutcome> {
-  const decider = deciderFor(kind, opts.setup);
-  const run = new Run({ seed, ...(opts.org ? { org: opts.org } : {}), decider, incidentAt: opts.incidentAt, defenderKind: kind, opposition: opts.opposition });
+export async function runOne(seed: number, kind: DefenderKind, opts: { incidentAt: number; org?: OrgSpec; opposition?: OppositionConfig | undefined; setup?: ProviderSetup; harness?: HarnessConfig | undefined; providers?: ReadonlyMap<string, ProviderRoute>; lesson?: Lesson; onProgress?: (msg: string) => void }): Promise<RunOutcome> {
+  const harness = opts.harness ?? (kind === 'specialists' || kind === 'multi-provider' || kind === 'hybrid' || opts.opposition?.actors.some((actor) => actor.policy === 'model') ? harnessSchema.parse({}) : undefined);
+  const providers = new Map(opts.providers);
+  if (opts.setup && harness) {
+    const route = compatibleRoute(opts.setup.config, opts.setup.source);
+    providers.set('basalt', route);
+    if (opts.setup.source === 'mock') for (const id of Object.values(harness.routes)) if (id) providers.set(id, route);
+  }
+  const configured = harness ? createHarness({ config: harness, kind, providers, scheduler, ...(opts.lesson ? { lesson: opts.lesson } : {}) }) : undefined;
+  const decider = configured?.decider ?? deciderFor(kind, opts.setup);
+  const run = new Run({ seed, ...(opts.org ? { org: opts.org } : {}), decider, incidentAt: opts.incidentAt, defenderKind: kind, opposition: opts.opposition, harness, oppositionDecider: configured?.opposition });
   await run.runToEnd((r) => {
     if (r.decisionRequested) opts.onProgress?.(`  tick ${String(r.tick).padStart(2)} ${r.outcome}`);
   });
   return { kind, run, record: run.record() };
 }
 
-export function saveRecord(record: RunRecord | OppositionTrace, out: string): string {
+export function saveRecord(record: RunRecord | OppositionTrace | object, out: string): string {
   const file = resolve(process.cwd(), out);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(record, null, 2));

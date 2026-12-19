@@ -3,13 +3,17 @@ import { ActivityFeed, OrgPanel, OrgPicker, type OrgPick } from './Org';
 import { OppositionPanel, OppositionPicker } from './Opposition';
 import { FixturePanel, SavesPanel } from './Saves';
 import { useSnapshots } from './snapshots';
-import { api, ApiError, type CompareRow, type DefenderKind, type OppositionSelection, type ProviderTestResult, type RunView, type Snapshot, type Status, type TimelineEvent, type View } from './api';
+import { HarnessSetup, LessonPanel, ProviderSettings, RoleInspector, defaultHarness } from './Harness';
+import { api, ApiError, type CompareRow, type DefenderKind, type Lessons, type ListedRoute, type OppositionSelection, type ProviderTestResult, type RunView, type Snapshot, type Status, type TimelineEvent, type View } from './api';
 
 const DEFENDERS: { value: DefenderKind; label: string }[] = [
   { value: 'none', label: 'None (no defender)' },
   { value: 'playbook', label: 'Playbook (fixed rules)' },
   { value: 'adaptive', label: 'Adaptive rules' },
   { value: 'model', label: 'Model (local provider)' },
+  { value: 'specialists', label: 'Sequential specialists' },
+  { value: 'multi-provider', label: 'Multi-provider specialists' },
+  { value: 'hybrid', label: 'Hybrid rules and model' },
 ];
 const DECISION_TYPES = new Set(['decision_accepted', 'decision_rejected', 'missed_decision', 'decision_cancelled', 'verification_passed', 'verification_failed', 'restore_completed', 'restore_failed', 'incident_begun', 'run_frozen']);
 
@@ -51,6 +55,14 @@ export function App() {
   const [showAll, setShowAll] = useState(false);
   const [orgPick, setOrgPick] = useState<OrgPick>({ choice: { preset: 'first-contact' }, error: null });
   const [opposition, setOpposition] = useState<OppositionSelection>({ scenario: 'first-contact' });
+  const [useHarness, setUseHarness] = useState(false);
+  const [harness, setHarness] = useState(defaultHarness);
+  const [routes, setRoutes] = useState<ListedRoute[]>([]);
+  const [lessons, setLessons] = useState<Lessons>({ active: null, snapshots: [] });
+  const advanced = ['specialists', 'multi-provider', 'hybrid'].includes(defender) || opposition.opponent === 'model';
+  const modelSelected = defender === 'model' || advanced;
+  const refreshRoutes = useCallback(async () => { setRoutes((await api.routes()).routes); }, []);
+  const refreshLessons = useCallback(async () => { setLessons(await api.lessons()); }, []);
   const viewRef = useRef(view);
   const runIdRef = useRef(runId);
   viewRef.current = view;
@@ -71,6 +83,7 @@ export function App() {
   const refreshCompare = useCallback(() => { api.compare().then((r) => setCompare(r.rows)).catch(() => undefined); }, []);
 
   useEffect(() => { api.status().then(setStatus).catch((e) => setErr(msg(e))); refreshCompare(); }, [refreshCompare]);
+  useEffect(() => { void refreshRoutes().catch((error) => setErr(msg(error))); void refreshLessons().catch((error) => setErr(msg(error))); }, [refreshLessons, refreshRoutes]);
   useEffect(() => { void refresh(); }, [view, refresh]);
   const busy = loadedRun?.id === runId && loadedRun.activity !== 'idle';
   useEffect(() => {
@@ -89,7 +102,7 @@ export function App() {
     if (!Number.isInteger(s) || s < 0 || s > 4294967295) return setErr('Seed must be a whole number from 0 to 4294967295.');
     if (orgPick.error || !orgPick.choice) return setErr(orgPick.error ?? 'Choose a valid organization.');
     try {
-      const r = await api.createRun(s, defender, useMock, orgPick.choice, opposition);
+      const r = await api.createRun(s, defender, useMock && modelSelected, orgPick.choice, opposition, useHarness || advanced ? harness : undefined);
       setRunId(r.id); setSelected(null); setErr(null);
     } catch (e) { setErr(msg(e)); }
   };
@@ -131,8 +144,9 @@ export function App() {
               {DEFENDERS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
             </select>
           </label>
-          <label className="check"><input type="checkbox" checked={useMock} onChange={(e) => setUseMock(e.target.checked)} disabled={busy || defender !== 'model'} /> Use mock provider <span className="tag mock">MOCK</span></label>
-          <p className="muted small">Mock results are labelled MOCK everywhere and never count as live inference.</p>
+          <label className="check"><input type="checkbox" checked={useMock && modelSelected} onChange={(e) => setUseMock(e.target.checked)} disabled={busy || !modelSelected} /> Use mock provider <span className="tag mock">MOCK</span></label>
+          <label className="check"><input type="checkbox" checked={useHarness || advanced} onChange={(e) => setUseHarness(e.target.checked)} disabled={busy || advanced} /> Configure visibility, memory, and routes</label>
+          {(useHarness || advanced) && <HarnessSetup config={harness} change={setHarness} kind={defender} modelOpposition={opposition.opponent === 'model'} disabled={busy} routes={routes} lessons={lessons} />}
         </section>
 
         <section aria-labelledby="h-prov" className="panel">
@@ -152,6 +166,8 @@ export function App() {
               {test.diagnostics.length > 0 && <><dt>Diagnostics</dt><dd><ul>{test.diagnostics.map((d, i) => <li key={i}>{d}</li>)}</ul></dd></>}
             </dl>
           )}
+          <ProviderSettings routes={routes} refresh={refreshRoutes} />
+          <LessonPanel run={run} learned={lessons} refresh={refreshLessons} />
         </section>
 
         <section aria-labelledby="h-ctl" className="panel wide">
@@ -184,13 +200,14 @@ export function App() {
             </fieldset>
             {view === 'observer'
               ? <p className="observer-banner" role="note">◆ Observer — ground truth shown.{run && ` Scenario: ${scenarioLabel}.`}</p>
-              : <p className="muted small">Defender view shows only what the defender is allowed to know.</p>}
+              : <p className="muted small">Defender view shows observed operations. Open the role inspector for model inputs.</p>}
           </div>
           {run?.error && <p className="bad">Run error: {run.error}</p>}
         </section>
 
         {run && <ActivityFeed run={run} />}
         {view === 'observer' && run?.opposition && <OppositionPanel opposition={run.opposition} />}
+        {run?.harness && <RoleInspector key={run.id} run={run} view={view} selectedTick={sel?.tick} />}
         {run && <OrgPanel run={run} />}
 
         <section aria-labelledby="h-assets" className="panel">

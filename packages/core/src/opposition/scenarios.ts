@@ -92,7 +92,7 @@ export function scriptFor(scenario: ScenarioId, actorId: string): ScriptEntry[] 
 export interface ScenarioSelection {
   scenario: ScenarioId;
   difficulty?: Difficulty | undefined;
-  opponent?: 'scripted' | 'random' | 'adaptive' | undefined;
+  opponent?: 'scripted' | 'random' | 'adaptive' | 'model' | undefined;
   coordinated?: boolean | undefined;
   trace?: OppositionTrace | undefined;
 }
@@ -103,7 +103,9 @@ export function resolveOpposition(sel: ScenarioSelection): OppositionConfig {
   if (!def) throw new Error(`unknown scenario: ${String(sel.scenario)}`);
   if (sel.scenario === 'first-contact' && !sel.difficulty && !sel.opponent && !sel.coordinated && !sel.trace) return legacyConfig();
   const policy = sel.trace ? 'fixed-trace' : sel.opponent;
-  const actors = def.actors.map((a) => ({ ...a, ...(a.families ? { families: [...a.families] } : {}), ...(policy ? { policy } : {}) })) as ActorConfig[];
+  const actors = def.actors.map((a) => ({ ...a, ...(a.families ? { families: [...a.families] } : {}), ...(policy ? { policy } : {}),
+    ...(sel.scenario === 'first-contact' && policy === 'model' ? { budget: 60 } : {}),
+  })) as ActorConfig[];
   const coordinated = def.mode === 'coordinated' || sel.coordinated === true;
   const cfg: OppositionConfig = {
     scenario: sel.scenario, difficulty: sel.difficulty ?? def.difficulty, mode: coordinated ? 'coordinated' : 'independent', actors,

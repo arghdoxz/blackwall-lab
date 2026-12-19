@@ -1,14 +1,9 @@
-﻿# Checkpoint
+# Checkpoint
 
-- Phase 03 is complete. The unattended episode gate passed. Phase 04 is next.
-- The approved scope preserved the core and legacy First Contact path, completed numerical opposition and fixed traces, integrated the CLI and app, and verified the gate.
-- Opposition runs use engine 0.3.0 and rules/3. The optional opposition fields extend `blackwall.run/2`. The defender prompt remains prompt/3. The app exposes opposition outcomes only in the observer view.
-- Verification on Node 26.15.1 covered 151 tests, the production build, the five-episode gate, paired trace reuse, the loopback app workflow, the isolated fixture, legacy replay, and First Contact totals of 28/25/68. See docs/verification.md for exact outcomes.
-- Browser UI interaction was unavailable. The built app and its API sequence were checked through loopback HTTP. Live Basalt inference was outside this phase's gate and was not rerun.
-- Preserve the untracked pre-recovery `k_tmp.ts` smoke script and the ignored `runs/gen50.json` whose organization hash predates the current generator output.
-
-## Continue from here
-
-1. Read `prompts/04.txt` and Phase 04 in `brief/PHASES.md`.
-2. Inventory existing defender visibility, prompt construction, provider routing and queues before adding role or memory interfaces.
-3. Keep the current regressions green with `npm test`, `npm run build`, and `npx blackwall episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive`.
+- Phase 04 gate passed through the CLI and authenticated HTTP. Phase 05 is next.
+- Web and CLI use the shared role harness, model opposition replays recorded choices offline, and SQLite migration 3 adds immutable lesson validation snapshots and explicit promotion.
+- Verification on Node 26.15.1: 160 tests, production build, First Contact 28/25/68, the five adaptive-duel episodes, fixed-trace comparison, legacy v1 replay and the isolation fixture. Basalt produced two live defender role outputs and one accepted numerical card. Both live files and the mock mixed-role record replayed offline.
+- The served bundle and authenticated role workflow finished at tick 40. The browser host and native pipe were unavailable, so browser interaction remains unverified. Provider API tests used fakes, and live inference used local Basalt only.
+- Keep `k_tmp.ts` and `runs/gen50.json` as found. Preserve the existing Basalt installation.
+- Next: read `prompts/05.txt`, inventory the graph, snapshots, role inspector and time controls, and establish browser automation for the Phase 05 gate.
+- Resume with `npm.cmd test`, `npm.cmd run build`, and the Windows smoke commands in `RUNBOOK.md`. Exact gate evidence and live record names are in `docs/verification.md`.

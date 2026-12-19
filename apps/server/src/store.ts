@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { RunRecord } from '@blackwall/core';
+import type { LessonSnapshot, LessonValidation, RunRecord } from '@blackwall/core';
 
 /** Versioned migrations; each runs once, in order. Append only - never edit a shipped migration. */
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -28,6 +28,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   // 2: where a save came from. 'imported' saves carry telemetry/source that replay cannot verify.
   { version: 2, sql: `ALTER TABLE saves ADD COLUMN provenance TEXT NOT NULL DEFAULT 'local'` },
+  { version: 3, sql: `CREATE TABLE lesson_snapshots (id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
+    CREATE TABLE lesson_selection (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), snapshot_id TEXT REFERENCES lesson_snapshots(id));` },
 ];
 
 /** Hard cap on stored saves (save and import answer 409 beyond it). */
@@ -102,6 +104,29 @@ export class Store {
 
   schemaVersion(): number {
     return (this.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number | null }).v ?? 0;
+  }
+
+  saveLesson(validation: LessonValidation): LessonSnapshot {
+    const snapshot = { ...validation, id: randomBytes(12).toString('hex'), createdAt: new Date().toISOString() };
+    this.db.prepare('INSERT INTO lesson_snapshots (id, snapshot_json) VALUES (?, ?)').run(snapshot.id, JSON.stringify(snapshot));
+    return snapshot;
+  }
+
+  getLesson(id: string): LessonSnapshot | undefined {
+    const row = this.db.prepare('SELECT snapshot_json FROM lesson_snapshots WHERE id = ?').get(id) as { snapshot_json: string } | undefined;
+    return row ? JSON.parse(row.snapshot_json) as LessonSnapshot : undefined;
+  }
+
+  listLessons(): { active: string | null; snapshots: LessonSnapshot[] } {
+    const row = this.db.prepare('SELECT snapshot_id FROM lesson_selection WHERE singleton = 1').get() as { snapshot_id: string } | undefined;
+    const rows = this.db.prepare('SELECT snapshot_json FROM lesson_snapshots ORDER BY rowid DESC LIMIT 100').all() as { snapshot_json: string }[];
+    return { active: row?.snapshot_id ?? null, snapshots: rows.map((entry) => JSON.parse(entry.snapshot_json) as LessonSnapshot) };
+  }
+
+  promoteLesson(id: string): boolean {
+    if (!this.getLesson(id)?.passed) return false;
+    this.db.prepare('INSERT INTO lesson_selection (singleton, snapshot_id) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET snapshot_id = excluded.snapshot_id').run(id);
+    return true;
   }
 
   save(record: RunRecord, meta: SaveMeta): string {

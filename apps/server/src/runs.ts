@@ -2,14 +2,14 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  Run, BranchError, onShiftAt, branchRun, createPolicyDecider, firstContactOrg, replayRecord, resolveOrg,
-  type Decider, type OrgSpec, type OppositionConfig, type DecisionRecord, type DecisionResult, type DefenderProjection, type Metrics, type RunRecord, type SimEvent,
+  Run, BranchError, DEFENDERS, canonicalJson, harnessSchema, onShiftAt, branchRun, createPolicyDecider, firstContactOrg, replayRecord, resolveOrg,
+  type Decider, type DefenderKind, type HarnessConfig, type OppositionDecider, type OrgSpec, type OppositionConfig, type DecisionRecord, type DecisionResult, type DefenderProjection, type Metrics, type RunRecord, type SimEvent,
 } from '@blackwall/core';
-import { OpenAICompatibleProvider, type ProviderConfig } from '@blackwall/providers';
+import { compatibleRoute, createHarness, OpenAICompatibleProvider, type ProviderConfig, type ProviderRoute, type ProviderScheduler } from '@blackwall/providers';
 import { Mutex } from './mutex';
 import { QuotaError, type Store } from './store';
 
-export type DefenderKind = 'none' | 'playbook' | 'adaptive' | 'model';
+export type { DefenderKind } from '@blackwall/core';
 export type Source = 'rules' | 'live' | 'mock' | 'imported';
 export type Provenance = 'local' | 'imported';
 export const IMPORTED_LABEL = 'imported (unverified telemetry)';
@@ -27,7 +27,7 @@ class TrackedDecider implements Decider {
     this.source = inner.source;
     if (inner.promptVersion) this.promptVersion = inner.promptVersion;
   }
-  async decide(p: DefenderProjection, signal: AbortSignal): Promise<DecisionResult> {
+  async decide(p: DefenderProjection, signal: AbortSignal, debug?: unknown): Promise<DecisionResult> {
     this.active = true;
     this.startedAt = Date.now();
     let release: (() => void) | null = null;
@@ -39,7 +39,7 @@ class TrackedDecider implements Decider {
           return { ok: false, error: { code: 'aborted', message: 'cancelled while queued' }, latencyMs: 0, attempts: 0 };
         }
       }
-      return await this.inner.decide(p, signal);
+      return await this.inner.decide(p, signal, debug);
     } finally {
       release?.();
       this.active = false;
@@ -121,14 +121,14 @@ export class ManagedRun {
   constructor(
     readonly id: string, readonly seed: number, readonly defender: DefenderKind, readonly source: Source,
     decider: Decider | null, lock: Mutex | null,
-    extra: { org?: OrgSpec; opposition?: OppositionConfig | undefined; run?: Run; snaps?: SnapshotSet; parentId?: string; loadedFrom?: string; provenance?: Provenance } = {},
+    extra: { org?: OrgSpec; opposition?: OppositionConfig | undefined; run?: Run; snaps?: SnapshotSet; parentId?: string; loadedFrom?: string; provenance?: Provenance; harness?: HarnessConfig | undefined; oppositionDecider?: OppositionDecider | undefined } = {},
   ) {
     this.tracked = decider ? new TrackedDecider(decider, lock) : null;
     if (extra.run) {
       this.run = extra.run;
       this.run.handoff(this.tracked, defender);
     } else {
-      this.run = new Run({ seed, ...(extra.org ? { org: extra.org } : {}), opposition: extra.opposition, decider: this.tracked, incidentAt: null, defenderKind: defender });
+      this.run = new Run({ seed, ...(extra.org ? { org: extra.org } : {}), opposition: extra.opposition, decider: this.tracked, incidentAt: null, defenderKind: defender, harness: extra.harness, oppositionDecider: extra.oppositionDecider });
     }
     this.org = this.run.engine.org;
     this.parentId = extra.parentId ?? null;
@@ -173,7 +173,8 @@ export class ManagedRun {
     void this.exec('step', async () => { await this.run.step(); });
   }
   startRunToEnd(): void {
-    void this.exec('run', async () => { await this.run.runToEnd(() => this.snapshot()); });
+    const pauseOnMiss = Boolean(this.record().config.harness);
+    void this.exec('run', async () => { await this.run.runToEnd(() => this.snapshot(), pauseOnMiss); });
   }
   startRetry(): void {
     void this.exec('retry', async () => { await this.run.retryDecision(); });
@@ -287,8 +288,8 @@ export class ManagedRun {
       incidentStarted: this.run.incidentStarted,
       defenderKind: this.defender, source: this.shownSource, provenance: this.provenance, origin: this.tracked?.origin ?? 'rules:none', originLabel: this.originLabel(),
       activity: this.activity,
-      decisionInFlight: (this.tracked?.active ?? false) && this.run.status !== 'stopped',
-      decisionElapsedMs: this.tracked?.active && this.run.status !== 'stopped' ? Date.now() - this.tracked.startedAt : 0,
+      decisionInFlight: this.run.inferenceStartedAt !== null,
+      decisionElapsedMs: this.run.inferenceStartedAt === null ? 0 : Date.now() - this.run.inferenceStartedAt,
       lastLatencyMs: last ? last.latencyMs : null,
       canRetry: this.run.canRetry,
       metrics,
@@ -305,6 +306,7 @@ export class ManagedRun {
       traffic: this.run.projection().traffic,
       lineage: rec.lineage ?? null, parentId: this.parentId, loadedFrom: this.loadedFrom,
       engineRunId: rec.runId,
+      ...(rec.config.harness ? { harness: rec.config.harness } : {}),
       ...(view === 'observer' ? { binding: JSON.parse(JSON.stringify(this.org.binding)) as unknown, spectator: this.run.spectatorView(), opposition: rec.opposition ?? null } : { projection: this.run.projection() }),
       error: this.error, savedAs: this.savedAs,
       ...(view === 'observer' ? { finalStateHash: rec.finalStateHash } : {}),
@@ -317,6 +319,8 @@ export interface ManagerOptions {
   lock: Mutex;
   store: Store;
   providerFor: (mock: boolean) => Promise<{ config: ProviderConfig; source: 'live' | 'mock' }>;
+  scheduler: ProviderScheduler;
+  providers: ReadonlyMap<string, ProviderRoute>;
 }
 
 export class RunManager {
@@ -328,12 +332,41 @@ export class RunManager {
     return this.runs.get(id);
   }
 
-  private async makeDecider(defender: DefenderKind, mock: boolean): Promise<{ decider: Decider; source: Source; lock: Mutex | null }> {
+  private async makeDecider(defender: DefenderKind, mock: boolean, harness: HarnessConfig | undefined, opposition?: OppositionConfig, prior?: RunRecord, imported = false): Promise<{ decider: Decider; source: Source; lock: Mutex | null; oppositionDecider?: OppositionDecider }> {
+    if (harness) {
+      const providers = mock ? new Map<string, ProviderRoute>() : new Map(this.opts.providers);
+      const needed = defender === 'specialists' || defender === 'multi-provider' ? ['analyst', 'coordinator'] as const : defender === 'model' || defender === 'hybrid' ? ['defender'] as const : [];
+      const roles = [...needed, ...(opposition?.actors.some((actor) => actor.policy === 'model') ? ['opposition' as const] : [])];
+      if (mock || roles.some((role) => (harness.routes[role] ?? 'basalt') === 'basalt')) {
+        const p = await this.opts.providerFor(mock);
+        const route = compatibleRoute(p.config, p.source);
+        providers.set('basalt', route);
+        if (mock) for (const id of Object.values(harness.routes)) if (id) providers.set(id, route);
+      }
+      for (const role of roles) {
+        const route = providers.get(harness.routes[role] ?? 'basalt');
+        if (!route) throw new RunError(409, 'route_unavailable', `Configure the ${role} route for this session`);
+        if (route.remote && (imported || !route.consent || harness.maxSpendMicros === 0)) throw new RunError(409, 'remote_route_disabled', `The ${role} route requires local provenance, session consent and a positive spend ceiling`);
+      }
+      const snapshot = harness.snapshot ? this.opts.store.getLesson(harness.snapshot) : undefined;
+      if (harness.snapshot && (!snapshot?.passed || this.opts.store.listLessons().active !== harness.snapshot) && !prior) throw new RunError(409, 'snapshot_unavailable', 'Select the active validated lesson snapshot');
+      if (harness.snapshot && !snapshot?.passed) throw new RunError(409, 'snapshot_unavailable', 'The pinned lesson snapshot is unavailable');
+      try {
+        const selected = createHarness({ config: harness, kind: defender, providers, scheduler: this.opts.scheduler,
+          ...(snapshot ? { lesson: snapshot.lesson } : {}), ...(prior ? { priorRoles: [...prior.decisions.flatMap((d) => d.roles ?? []), ...(prior.oppositionDecisions ?? []).flatMap((d) => d.audit ? [d.audit] : [])] } : {}),
+        });
+        const source = roles.length === 0 ? 'rules' : mock ? 'mock' : 'live';
+        return { decider: selected.decider, source, lock: null, oppositionDecider: selected.opposition };
+      } catch (e) {
+        throw new RunError(400, 'harness_config', (e as Error).message);
+      }
+    }
     if (defender === 'model') {
       const p = await this.opts.providerFor(mock);
       return { decider: new OpenAICompatibleProvider(p.config, { source: p.source }), source: p.source, lock: this.opts.lock };
     }
-    return { decider: createPolicyDecider(defender), source: 'rules', lock: null };
+    if (defender === 'none' || defender === 'playbook' || defender === 'adaptive') return { decider: createPolicyDecider(defender), source: 'rules', lock: null };
+    throw new RunError(400, 'harness_config', 'This architecture requires a harness configuration');
   }
 
   private register(m: ManagedRun): ManagedRun {
@@ -343,22 +376,27 @@ export class RunManager {
     return m;
   }
 
-  async create(seed: number, defender: DefenderKind, mock: boolean, org: OrgSpec = firstContactOrg(), opposition?: OppositionConfig): Promise<ManagedRun> {
+  async create(seed: number, defender: DefenderKind, mock: boolean, org: OrgSpec = firstContactOrg(), opposition?: OppositionConfig, config?: HarnessConfig): Promise<ManagedRun> {
     const id = randomBytes(6).toString('hex');
-    const d = await this.makeDecider(defender, mock);
-    return this.register(new ManagedRun(id, seed, defender, d.source, d.decider, d.lock, { org, opposition }));
+    const harness = config ?? (['specialists', 'multi-provider', 'hybrid'].includes(defender) || opposition?.actors.some((actor) => actor.policy === 'model') ? harnessSchema.parse({}) : undefined);
+    const d = await this.makeDecider(defender, mock, harness, opposition);
+    return this.register(new ManagedRun(id, seed, defender, d.source, d.decider, d.lock, { org, opposition, harness, oppositionDecider: d.oppositionDecider }));
   }
 
   /** Fork a run at `atTick` (0..current tick) under a new defender. The parent is untouched. */
   async branch(parent: ManagedRun, atTick: number, defender: DefenderKind, mock: boolean): Promise<ManagedRun> {
     if (parent.busy) throw new RunError(409, 'run_busy', `run is busy (${parent.activity})`);
     if (atTick < 0 || atTick > parent.run.tick) throw new RunError(400, 'invalid_tick', `atTick must be between 0 and ${parent.run.tick}`);
-    const d = await this.makeDecider(defender, mock);
+    const rec = parent.record();
+    const harness = rec.config.harness ?? (['specialists', 'multi-provider', 'hybrid'].includes(defender) ? harnessSchema.parse({}) : undefined);
+    const prefix = { ...rec, decisions: rec.decisions.filter((decision) => decision.tick <= atTick), ...(rec.oppositionDecisions ? { oppositionDecisions: rec.oppositionDecisions.filter((choice) => choice.tick <= atTick) } : {}) };
+    const d = await this.makeDecider(defender, mock, harness, rec.config.opposition, prefix, parent.provenance === 'imported');
     const snaps = newSnapshotSet();
     try {
       // Random branch suffix: engine run ids stay unique across server restarts and repeated branches of the same save.
-      const rec = parent.record();
       const { run } = await branchRun({ ...rec, runId: rec.runId.slice(0, 120) }, atTick, d.decider, { branchId: randomBytes(4).toString('hex'), defenderKind: defender, org: parent.org, onTick: (r) => collectSnapshots(snaps, r) });
+      run.configureHarness(harness);
+      run.restoreOpposition(prefix.oppositionDecisions ?? [], d.oppositionDecider);
       parent.branches++;
       const id = randomBytes(6).toString('hex');
       return this.register(new ManagedRun(id, parent.seed, defender, d.source, d.decider, d.lock, { run, snaps, parentId: parent.id, provenance: parent.provenance }));
@@ -393,13 +431,14 @@ export class RunManager {
     const loadRunId = `${record.runId.slice(0, 120)}-l${randomBytes(4).toString('hex')}`;
     const res = await replayRecord(record, { ...(complete || record.legacy ? {} : { untilTick: summary.tick }), org, runId: loadRunId, yieldEvery: 5, onTick: (r) => collectSnapshots(snaps, r) });
     if (!res.match) throw new RunError(409, 'load_hash_mismatch', `replay does not reproduce the save: ${res.desync ?? 'state hash differs'}`);
-    const kind = (['none', 'playbook', 'adaptive', 'model'] as const).find((k) => k === record.defender.kind) ?? 'none';
+    const kind = DEFENDERS.find((k) => k === record.defender.kind) ?? 'none';
     const imported = summary.provenance === 'imported';
     const mock = summary.source === 'mock';
     const run = res.run;
     run.restoreDecisions(record.decisions); // keep original telemetry (latency, usage, sanitized prompts)
     if (record.lineage) run.setLineage(record.lineage);
-    const d = complete ? { decider: null, source: (summary.source as Source), lock: null } : await this.makeDecider(kind, mock);
+    const d = complete ? { decider: null, source: (summary.source as Source), lock: null, oppositionDecider: undefined } : await this.makeDecider(kind, mock, record.config.harness, record.config.opposition, record, imported);
+    run.restoreOpposition(record.oppositionDecisions ?? [], d.oppositionDecider);
     const id = randomBytes(6).toString('hex');
     return this.register(new ManagedRun(id, record.seed, kind, d.source, d.decider, d.lock, { run, snaps, loadedFrom: saveId, provenance: imported ? 'imported' : 'local' }));
   }
@@ -408,7 +447,8 @@ export class RunManager {
     if (m.run.status === 'complete') {
       m.completedAt = Date.now();
       m.save(this.opts.runsDir);
-      if (!m.parentId && !m.loadedFrom) this.latest.set(m.defender, m); // branches and loaded saves never feed the compare table
+      const config = m.record().config.harness;
+      if (!m.parentId && !m.loadedFrom && config?.visibility !== 'debug' && config?.memory !== 'learning') this.latest.set(m.defender, m);
     }
   }
 
@@ -422,9 +462,18 @@ export class RunManager {
   }
 
   compare() {
-    return (['none', 'playbook', 'adaptive', 'model'] as DefenderKind[]).flatMap((k) => {
+    const key = (run: ManagedRun) => {
+      const { config, orgHash, seed } = run.record();
+      return canonicalJson({ seed, orgHash, opposition: config.opposition, actionBudget: config.actionBudget, incidentAtTick: config.incidentAtTick,
+        visibility: config.harness?.visibility, memory: config.harness?.memory, snapshot: config.harness?.snapshot,
+      });
+    };
+    const reference = [...this.latest.values()].sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))[0];
+    if (!reference) return [];
+    const comparisonKey = key(reference);
+    return DEFENDERS.flatMap((k) => {
       const m = this.latest.get(k);
-      if (!m) return [];
+      if (!m || key(m) !== comparisonKey) return [];
       const rec = m.record();
       return [{
         defender: k, runId: m.id, seed: m.seed, source: m.source, label: m.source === 'mock' ? 'MOCK' : m.source === 'live' ? 'live' : 'rules',

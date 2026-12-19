@@ -1,4 +1,4 @@
-# Blackwall Lab runbook (Phase 03)
+# Blackwall Lab runbook (Phase 04)
 
 Offline numerical defence game. Nothing here touches a real system. Models only return one JSON decision, which is validated against enums.
 
@@ -23,7 +23,9 @@ Offline numerical defence game. Nothing here touches a real system. Models only 
   - `temperature` (0.2)
   - `reasoningEffort` (`none` switches thinking off on Basalt)
 - You can also set `BLACKWALL_PROVIDER_URL` or pass `--provider-url` on the CLI.
-- Only loopback hosts are accepted (127.0.0.1, localhost, ::1). Cloud providers come in Phase 04 and are opt-in.
+- The default `provider` entry accepts loopback hosts only (127.0.0.1, localhost, ::1). Use **Session provider settings** for an additional loopback route or an opt-in HTTPS provider. Preview the destination and synthetic inputs, enter a session API key if required, and activate the route. Choose the route for the intended role in **Defender harness**. Remote runs require a positive spend ceiling. Provider keys and consent expire when the app stops.
+- Enter input/output prices in USD millionths per million tokens. The cap uses configured prices and reported token usage, with a conservative reservation for each attempt and when usage is unavailable. Actual provider billing follows the provider's account and pricing. For a free local provider set both prices to zero.
+- CLI routes use a JSON array passed to `--routes-file`; each entry takes `id`, `kind` (`compatible`, `openai`, or `anthropic`), `model`, and `baseUrl` for compatible routes. Remote routes also need `inputMicrosPerMillion` and `outputMicrosPerMillion`. Use `npm.cmd run blackwall -- provider-preview --routes-file PATH` to inspect destinations and synthetic inputs. Supply the session environment variable `BLACKWALL_KEY_<ROUTE_ID>` (uppercase with hyphens changed to underscores), then pass `--allow-remote --max-spend-micros N` explicitly when running. Keep keys outside the JSON. Compatible gateways can choose `compatibleOutputLimit` of `max_tokens` or `max_completion_tokens`.
 - If the provider test fails:
   1. Start Basalt yourself.
   2. Check `GET http://127.0.0.1:8080/v1/models`.
@@ -53,7 +55,21 @@ npx blackwall trace runs/duel.json --out runs/duel-trace.json
 npx blackwall compare --seed 41 --scenario adaptive-duel --trace runs/duel-trace.json --defenders none,adaptive
 ```
 
-Omit opposition options for the legacy First Contact run. Choose scenario presets with `--scenario` and override them using `--difficulty easy|normal|hard|progressive`, `--opponent scripted|random|adaptive`, or `--coordinated` to require a shared budget. Add `--json` to `episodes` for machine-readable outcomes. Reuse the same scenario, seed, organization, difficulty, coordination, and incident tick to compare defenders against an extracted trace. Adaptive matches can produce different choices as each actor receives feedback.
+Omit opposition options for the legacy First Contact run. Choose scenario presets with `--scenario` and override them using `--difficulty easy|normal|hard|progressive`, `--opponent scripted|random|adaptive|model`, or `--coordinated` to require a shared budget. Use `run` or `compare` for a model opponent. Add `--json` to `episodes` for machine-readable outcomes. Reuse the same scenario, seed, organization, difficulty, coordination, and incident tick to compare defenders against an extracted trace. Interactive matches can diverge as actors receive feedback.
+
+## Defender harness and lesson experiments
+
+```powershell
+npm.cmd run blackwall -- run --seed 41 --scenario adaptive-duel --defender specialists --opponent model --mock-provider --visibility sensors --out runs/phase04-mock.json
+npm.cmd run blackwall -- roles runs/phase04-mock.json --tick 6 --view observer
+npm.cmd run blackwall -- transitions runs/phase04-mock.json --out runs/phase04-transitions.json
+npm.cmd run blackwall -- replay runs/phase04-mock.json --until-tick 12
+```
+
+- **Specialists** shares a model between an analyst and coordinator by default. **Multi-provider** requires distinct route IDs. **Hybrid** allows the adaptive rules to make a legal non-wait choice and routes other decisions to a model. The role audit shows which one acted. The server schedules one inference at a time across all runs by default.
+- **Current** sends current inventory and evidence without existing history or retrieval. **Sensors** sends observed changes and limited episode memory. **Investigation** starts with partial inventory and reveals assets through observations and inspection. **Debug** is local and unranked. Browser **Run to end** pauses if defender inference misses. Use **Retry** on that tick or **Step** to move on.
+- In **Lesson experiments**, validate `restrict` → `release` for `integrity`. The paired training control retains containment after restoration and the candidate conditionally releases the repaired asset. Training seeds are 2101–2103, proposal seeds are 1101–1103, and holdout examples are 3101–3103. After a pass, click **Make active** and create a **Frozen active snapshot** run. Selecting an earlier passing snapshot restores it for new runs. Use **Memory ablation** for a paired run without episode memory. For CLI commands see `npm.cmd run blackwall -- help`.
+- For a bounded live smoke use `npm.cmd run blackwall -- run --seed 42 --defender specialists --visibility sensors --max-requests 2 --out runs/phase04-live-defender.json`. The deliberate request ceiling causes later decisions to be logged as misses. A live smoke checks routing and validation, with too few decisions for a performance comparison.
 
 ## Saves, data and import
 - Saves are stored in SQLite at `data/blackwall.sqlite` (git-ignored). Set `BLACKWALL_DATA_DIR` to use another folder. To reset all saves, stop the server and delete that file.
@@ -74,5 +90,6 @@ Run records are saved under `runs/`, which git ignores.
 4. Click an action in the decision timeline to see a before/after summary. Use **Defender view / Observer view** to switch between what the defender may see and the ground truth.
 5. **Organization:** pick First Contact or Generated (size, template and org seed) before you click Start. The Organization panel shows departments, staff on shift, jobs, assets and traffic, plus a dependency trace. The activity feed shows normal work before the incident begins.
 6. **Saves panel:** Save run, Load (also after a restart), Branch from tick N with a defender, Export (download) and Import a .json record. The **Isolation fixture** panel shows whether the sandbox is supported and runs the validation.
-7. The compare table shows the latest completed run for each defender, labelled RULES, LIVE or MOCK. MOCK never counts as live inference.
+7. The compare table shows completed runs with matching scenario settings and visibility, labelled RULES, LIVE or MOCK. MOCK evidence is generated by a fake provider.
 8. For an opposition smoke test, select **Compound storm** and **Adaptive rules**, click **Start**, step once, then click **Begin incident** and **Run to end**. Select **Observer view** to see the shared budget, actor outcomes, and played cards. Switch to **Defender view** to check that the opposition panel disappears.
+9. For a role smoke test, choose **Adaptive Duel**, **Model** as the opponent, **Sequential specialists** as the defender, and **Use mock provider**. Start the incident and run to completion. Select a decision in the timeline and open **Role inspector**. Check the analyst input, recommendation, coordinator decision, and later verification. With **Observer view** enabled, set inspect tick to 1 to see the opposition card and its recorded reward.

@@ -1,7 +1,10 @@
-export type DefenderKind = 'none' | 'playbook' | 'adaptive' | 'model';
+import type { DefenderKind, HarnessConfig, Lesson, LessonSnapshot, OppositionDecisionRecord, RoleAudit } from '@blackwall/core';
+import type { RouteSettings } from '@blackwall/providers';
+
+export type { DefenderKind, HarnessConfig, Lesson, LessonSnapshot, RoleAudit, RouteSettings };
 export type View = 'defender' | 'observer';
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'progressive';
-export type Opponent = 'scripted' | 'random' | 'adaptive';
+export type Opponent = 'scripted' | 'random' | 'adaptive' | 'model';
 export interface ScenarioOptions {
   scenarios: { id: string }[];
   difficulties: Difficulty[];
@@ -72,6 +75,7 @@ export interface RunView {
   /** Only the latest snapshot; older ones come from api.snapshot(). */
   snapshots: Snapshot[]; snapshotTicks: number[];
   decisions: { tick: number; status: string; latencyMs: number; reason?: string }[];
+  harness?: HarnessConfig;
   projection?: { objective: string; budget: { remaining: number; total: number }; unresolvedIssues: { key: string; targetId: string; state: string; trend: string }[]; failedApproaches: { action: string; targetId: string; detail: string }[] };
   spectator?: { hidden: unknown };
   opposition?: OppositionSummary | null;
@@ -91,6 +95,16 @@ export interface ProviderTestResult {
 export interface Status {
   name: string; version: string; scenario: string; provider: { baseUrl?: string; model?: string; source?: string; file?: string; error?: string };
 }
+export interface ListedRoute { id: string; kind: RouteSettings['kind']; model: string; remote: boolean }
+export interface RoutePreview { previewId: string; destination: string; remote: boolean; sample: unknown }
+export interface RoleReport {
+  decisions: { tick: number; status: string; origin: string; roles?: RoleAudit[]; reason?: string }[];
+  transitions: { effects: TimelineEvent[] }[];
+  opposition?: OppositionDecisionRecord[];
+  effects?: OppositionSummary['plays'];
+  refusals?: TimelineEvent[];
+}
+export interface Lessons { active: string | null; snapshots: LessonSnapshot[] }
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="blackwall-session"]')?.content ?? '';
 
@@ -100,7 +114,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     headers: { 'x-blackwall-session': token, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
@@ -120,7 +134,17 @@ export const api = {
   status: () => call<Status>('GET', '/api/status'),
   providerTest: (mockProvider: boolean) => call<ProviderTestResult>('POST', '/api/provider/test', { mockProvider }),
   scenarios: () => call<ScenarioOptions>('GET', '/api/scenarios'),
-  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice, opposition?: OppositionSelection) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}), ...(opposition ? { opposition } : {}) }),
+  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice, opposition?: OppositionSelection, harness?: HarnessConfig) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}), ...(opposition ? { opposition } : {}), ...(harness ? { harness } : {}) }),
+  routes: () => call<{ routes: ListedRoute[] }>('GET', '/api/providers'),
+  previewRoute: (settings: unknown) => call<RoutePreview>('POST', '/api/providers/preview', settings),
+  activateRoute: (previewId: string, consent: boolean, credential: string) => call<{ id: string }>('POST', '/api/providers/activate', { previewId, consent, ...(credential ? { credential } : {}) }),
+  removeRoute: (id: string) => call<{ ok: boolean }>('DELETE', `/api/providers/${encodeURIComponent(id)}`),
+  testRoute: (id: string) => call<{ ok: boolean; roles?: RoleAudit[] }>('POST', `/api/providers/${encodeURIComponent(id)}/test`, {}),
+  roles: (id: string, tick: number, view: View) => call<RoleReport>('GET', `/api/runs/${id}/roles?tick=${tick}&view=${view}`),
+  lessons: () => call<Lessons>('GET', '/api/lessons'),
+  propose: (id: string) => call<{ proposals: Lesson[] }>('GET', `/api/runs/${id}/lessons`),
+  validateLesson: (lesson: Lesson) => call<LessonSnapshot>('POST', '/api/lessons/validate', { lesson }),
+  promoteLesson: (id: string) => call<Lessons>('POST', '/api/lessons/promote', { id }),
   orgPreview: (c: OrgChoice) => call<OrgPreview>('GET', `/api/orgs/preview?preset=${c.preset}${c.preset === 'generated' ? `&seed=${c.seed}&size=${c.size}&template=${encodeURIComponent(c.template)}` : ''}`),
   save: (id: string, label?: string) => call<{ id: string }>('POST', `/api/runs/${id}/save`, label ? { label } : {}),
   saves: () => call<{ saves: SaveSummary[] }>('GET', '/api/saves'),

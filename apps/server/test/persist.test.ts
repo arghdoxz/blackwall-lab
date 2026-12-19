@@ -130,11 +130,11 @@ describe('opposition', () => {
   it('keeps scenario details in the observer view and preserves them across persistence', async () => {
     const catalog = await api(srv, 'GET', '/api/scenarios');
     expect(catalog.status).toBe(200);
-    expect(catalog.json).toMatchObject({ difficulties: ['easy', 'normal', 'hard', 'progressive'], opponents: ['scripted', 'random', 'adaptive'] });
+    expect(catalog.json).toMatchObject({ difficulties: ['easy', 'normal', 'hard', 'progressive'], opponents: ['scripted', 'random', 'adaptive', 'model'] });
     expect(catalog.json.scenarios).toContainEqual({ id: 'compound-storm' });
     expect(catalog.json.scenarios.every((scenario: object) => Object.keys(scenario).join() === 'id')).toBe(true);
     const setup = { seed: 42, defender: 'adaptive', org: GEN, opposition: { scenario: 'compound-storm' } };
-    expect((await api(srv, 'POST', '/api/runs', { ...setup, opposition: { ...setup.opposition, opponent: 'model' } })).status).toBe(400);
+    expect((await api(srv, 'POST', '/api/runs', { ...setup, opposition: { ...setup.opposition, opponent: 'external-tool' } })).status).toBe(400);
     expect((await api(srv, 'POST', '/api/runs', { ...setup, opposition: { ...setup.opposition, label: 'unexpected' } })).status).toBe(400);
     const created = await api(srv, 'POST', '/api/runs', setup);
     expect(created.status).toBe(201);
@@ -169,6 +169,84 @@ describe('opposition', () => {
     const tampered = { ...exported.json, opposition: { ...summary, harmDealt: summary.harmDealt + 1 } };
     expect((await api(srv, 'POST', '/api/import', tampered)).json.error).toBe('replay_mismatch');
     expect((await api(srv, 'POST', '/api/import', exported.json)).status).toBe(201);
+  });
+});
+
+describe('Phase 04 harness', () => {
+  it('inspects mixed roles through HTTP, resumes a saved prefix, and validates the exported choices', async () => {
+    const created = await api(srv, 'POST', '/api/runs', {
+      seed: 41, defender: 'specialists', mockProvider: true, opposition: { scenario: 'adaptive-duel', opponent: 'model' }, harness: { visibility: 'sensors' },
+    });
+    expect(created.status, created.text).toBe(201);
+    const path = `/api/runs/${created.json.id}`;
+    expect((await api(srv, 'POST', `${path}/begin-incident`)).status).toBe(200);
+    expect((await api(srv, 'POST', `${path}/run-to-end`)).status).toBe(202);
+    const completed = await waitIdle(srv, created.json.id, 'observer');
+    expect(completed.status).toBe('complete');
+    expect(completed.tick).toBe(40);
+    const defender = await api(srv, 'GET', `${path}/roles?tick=${completed.decisions[0].tick}&view=defender`);
+    const observer = await api(srv, 'GET', `${path}/roles?tick=1&view=observer`);
+    expect(defender.json).not.toHaveProperty('opposition');
+    expect(defender.json.decisions[0].roles.map((role: { role: string }) => role.role)).toEqual(['analyst', 'coordinator']);
+    expect(observer.json.opposition[0].result.play.cardId).toBe('integrity_drain');
+    expect(observer.json.effects[0].reward).toBeTypeOf('number');
+    const exported = await api(srv, 'GET', `${path}/export`);
+    expect(exported.json.config.harness.visibility).toBe('sensors');
+    expect((await api(srv, 'POST', '/api/import', exported.json)).status).toBe(201);
+    expect((await api(srv, 'POST', '/api/import', { ...exported.json, oppositionDecisions: exported.json.oppositionDecisions.slice(1) })).json.error).toBe('replay_mismatch');
+    const branch = await api(srv, 'POST', `${path}/branch`, { atTick: 7, defender: 'hybrid', mockProvider: true });
+    expect(branch.status, branch.text).toBe(201);
+    const branchPath = `/api/runs/${branch.json.id}`;
+    const saved = await api(srv, 'POST', `${branchPath}/save`);
+    const load = await api(srv, 'POST', `/api/saves/${saved.json.id}/load`);
+    expect(load.status, load.text).toBe(201);
+    expect(load.json.tick).toBe(7);
+    const stepped = await api(srv, 'POST', `/api/runs/${load.json.id}/step`);
+    expect(stepped.status).toBe(202);
+    expect((await waitIdle(srv, load.json.id)).tick).toBe(8);
+  });
+
+  it('validates lessons independently, persists promotion and rollback, and pins the frozen snapshot', async () => {
+    const dir = join(tmp, 'lesson-restart');
+    const a = await start(dir);
+    const lesson = { failed: 'restrict', counter: 'integrity', prefer: 'release' };
+    const bad = await api(a, 'POST', '/api/lessons/validate', { lesson: { ...lesson, counter: 'availability' } });
+    expect(bad.json.passed).toBe(false);
+    expect((await api(a, 'POST', '/api/lessons/promote', { id: bad.json.id })).status).toBe(409);
+    const first = await api(a, 'POST', '/api/lessons/validate', { lesson });
+    const second = await api(a, 'POST', '/api/lessons/validate', { lesson });
+    expect(first.json.passed).toBe(true);
+    expect(first.json.trials.map((trial: { seed: number }) => trial.seed)).toEqual([2101, 2102, 2103]);
+    expect((await api(a, 'GET', '/api/lessons')).json.active).toBeNull();
+    expect((await api(a, 'POST', '/api/lessons/promote', { id: first.json.id })).json.active).toBe(first.json.id);
+    const options = { seed: 3101, defender: 'model', mockProvider: true, harness: { visibility: 'sensors', memory: 'frozen', snapshot: first.json.id } };
+    const created = await api(a, 'POST', '/api/runs', options);
+    expect(created.status, created.text).toBe(201);
+    const path = `/api/runs/${created.json.id}`;
+    await api(a, 'POST', '/api/lessons/promote', { id: second.json.id });
+    await api(a, 'POST', `${path}/begin-incident`);
+    await stepN(a, created.json.id, 2);
+    const record = (await api(a, 'GET', `${path}/record`)).json;
+    expect(record.config.harness.snapshot).toBe(first.json.id);
+    const input = record.decisions.flatMap((decision: any) => decision.roles).find((role: any) => role?.input)?.input;
+    expect(JSON.parse(input.user).lessons).toEqual(lesson);
+    await a.close();
+    const b = await start(dir);
+    expect((await api(b, 'GET', '/api/lessons')).json.active).toBe(second.json.id);
+    expect((await api(b, 'POST', '/api/lessons/promote', { id: first.json.id })).json.active).toBe(first.json.id);
+  });
+
+  it('binds remote preview to session consent and omits credentials from settings and test responses', async () => {
+    const preview = await api(srv, 'POST', '/api/providers/preview', { id: 'cloud', kind: 'openai', model: 'test-model', inputMicrosPerMillion: 1000, outputMicrosPerMillion: 2000 });
+    expect(preview.json.remote).toBe(true);
+    expect(preview.json.sample).toHaveProperty('defender');
+    const secret = 'synthetic-credential-for-tests';
+    expect((await api(srv, 'POST', '/api/providers/activate', { previewId: preview.json.previewId, consent: false, credential: secret })).status).toBe(400);
+    expect((await api(srv, 'POST', '/api/providers/activate', { previewId: preview.json.previewId, consent: true, credential: secret })).status).toBe(201);
+    expect((await api(srv, 'GET', '/api/providers')).text).not.toContain(secret);
+    expect((await api(srv, 'POST', '/api/providers/cloud/test', { maxSpendMicros: 1000 })).status).toBe(403);
+    expect((await api(srv, 'POST', '/api/providers/activate', { previewId: preview.json.previewId, consent: true, credential: secret })).status).toBe(409);
+    expect((await api(srv, 'DELETE', '/api/providers/cloud')).status).toBe(200);
   });
 });
 

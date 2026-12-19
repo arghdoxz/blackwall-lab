@@ -67,8 +67,8 @@ export class OpenAICompatibleProvider implements DefenderProvider {
         return done({ ok: false, error: { code: signal.aborted ? 'aborted' : 'read_failed', message: (e as Error).message } }, attempt);
       }
       if (!res.ok) {
-        lastResponse = { status: res.status, body: text.slice(0, 300) };
-        return done({ ok: false, error: { code: `http_${res.status}`, message: text.slice(0, 200) } }, attempt);
+        lastResponse = { status: res.status };
+        return done({ ok: false, error: { code: `http_${res.status}`, message: 'provider returned an HTTP error' } }, attempt);
       }
       let content = '';
       try {
@@ -80,20 +80,23 @@ export class OpenAICompatibleProvider implements DefenderProvider {
           usage.completionTokens = (usage.completionTokens ?? 0) + (j.usage.completion_tokens ?? 0);
           usage.totalTokens = (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
         }
-        lastResponse = { model: j.model, finish_reason: j.choices?.[0]?.finish_reason, usage: j.usage, content: content.slice(0, 800) };
+        lastResponse = { model: j.model, finish_reason: j.choices?.[0]?.finish_reason, usage: j.usage };
       } catch {
-        lastResponse = { body: text.slice(0, 300) };
+        lastResponse = { invalid: true };
       }
       const ex = extractJson(content);
       let reason: string;
       if (!ex.ok) reason = ex.reason;
       else {
         const chk = checkDecision(p, ex.value);
-        if (chk.ok) return done({ ok: true, decision: chk.decision }, attempt);
+        if (chk.ok) {
+          if (chk.decision.explanation?.includes('<think>')) delete chk.decision.explanation;
+          return done({ ok: true, decision: chk.decision }, attempt);
+        }
         reason = chk.reason;
       }
       error = { code: 'invalid_decision', message: reason };
-      messages.push({ role: 'assistant', content: content.slice(0, 400) }, { role: 'user', content: `Invalid reply (${reason}). Reply with one valid JSON object only.` });
+      messages.push({ role: 'user', content: 'The previous reply was invalid. Reply with one valid JSON object only.' });
     }
     return done({ ok: false, error }, max);
   }

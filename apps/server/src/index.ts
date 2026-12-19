@@ -7,7 +7,7 @@ const wanted = envPort && /^\d+$/.test(envPort) && Number(envPort) <= 65535 ? Nu
 const srv = await startServer({ port: wanted });
 if (srv.port !== wanted) console.log(`Port ${wanted} was busy; using a free port instead.`);
 console.log(`Blackwall Lab is running at ${srv.url}`);
-console.log('Press Ctrl+C to stop. (Offline simulation: nothing leaves this machine.)');
+console.log('Press Ctrl+C to stop. Providers use loopback unless a remote route is enabled for this session.');
 
 if (process.env.BLACKWALL_OPEN === '1') {
   const [cmd, args] =

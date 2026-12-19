@@ -1,14 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DIFFICULTIES, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, extractTrace, firstContactOrg, generateOrg, orgHash, replayRecord, resolveOpposition, traceSchema, type OrgSpec, type OrgTemplate, type RunRecord, type ScenarioSelection } from '@blackwall/core';
-import { ConfigError, providerTest } from '@blackwall/providers';
-import { DEFENDERS, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
+import { DIFFICULTIES, MEMORY_MODES, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, VISIBILITIES, exportTransitions, extractTrace, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, replayRecord, resolveOpposition, traceSchema, validateLesson, type OrgSpec, type OrgTemplate, type RunRecord, type ScenarioSelection } from '@blackwall/core';
+import { ConfigError, buildPrompt, providerRoute, providerTest, routeSchema, syntheticProjection, type ProviderRoute } from '@blackwall/providers';
+import { DEFENDERS, REPO_ROOT, needsModel, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
+import { Store } from '../../server/src/store';
 import { runFixtureValidation } from '../../server/src/fixture/fixture.js';
 import { UsageError, flagInt, flagStr, parseArgs, percentile, table, type Args } from './util';
 
 const HELP = `blackwall - offline defensive research simulation (fictional numerical game)
 
-  blackwall run --seed 42 --defender none|playbook|adaptive|model [--incident-at 5] [--out runs/x.json] [--provider-url URL] [--mock-provider]
+  blackwall run --seed 42 --defender ${DEFENDERS.join('|')} [--incident-at 5] [--out runs/x.json] [--provider-url URL] [--mock-provider]
                 [--org first-contact|generated --org-seed N --size 12..1000 --template finance|healthcare-admin|manufacturing|software]
   blackwall replay <record.json> [--until-tick N]        (accepts blackwall.run/1 and /2 records)
   blackwall org --seed N --size 12..1000 --template T [--json]   print the generated organization summary and its orgHash
@@ -17,9 +18,16 @@ const HELP = `blackwall - offline defensive research simulation (fictional numer
   blackwall compare --seed 42 [--defenders none,playbook,adaptive,model] [--incident-at 5] [--provider-url URL] [--mock-provider] [--org ... as for run]
   blackwall episodes [--seed 41] [--count 5] [--defender none|playbook|adaptive] [--incident-at 5] [--org ...] [--json]
   blackwall trace <record.json> [--out trace.json]
+  blackwall roles <record.json> --tick N [--view defender|observer]
+  blackwall transitions <record.json> [--out runs/transitions.json]
+  blackwall provider-preview --routes-file PATH
+  blackwall lessons [list|propose RECORD|validate LESSON_JSON|promote SNAPSHOT_ID]
 
   run, compare and episodes accept --scenario ID --difficulty easy|normal|hard|progressive
-  --opponent scripted|random|adaptive --coordinated --trace trace.json
+  --opponent scripted|random|adaptive|model --coordinated --trace trace.json
+  run and compare support --visibility current|sensors|investigation|debug --memory cold|frozen|learning|ablation --snapshot ID
+  --defender-provider ID --analyst-provider ID --coordinator-provider ID --opposition-provider ID
+  --routes-file PATH --max-requests N --max-tokens N --max-spend-micros N --allow-remote
   Scenarios: ${SCENARIO_IDS.join(', ')}
 `;
 
@@ -34,7 +42,7 @@ function selectionFlag<T extends string>(a: Args, name: string, options: readonl
 function oppositionFromArgs(a: Args, fallback?: ScenarioSelection['scenario']) {
   const scenario = selectionFlag(a, 'scenario', SCENARIO_IDS) ?? fallback;
   const difficulty = selectionFlag(a, 'difficulty', DIFFICULTIES);
-  const opponent = selectionFlag(a, 'opponent', ['scripted', 'random', 'adaptive'] as const);
+  const opponent = selectionFlag(a, 'opponent', ['scripted', 'random', 'adaptive', 'model'] as const);
   const traceFile = flagStr(a, 'trace');
   const coordinated = a.flags.has('coordinated');
   if (coordinated && a.flags.get('coordinated') !== true) throw new UsageError('--coordinated does not take a value');
@@ -48,6 +56,61 @@ function oppositionFromArgs(a: Args, fallback?: ScenarioSelection['scenario']) {
   } catch (error) {
     throw new UsageError(`invalid opposition configuration: ${(error as Error).message}`);
   }
+}
+
+function routesFromArgs(a: Args, preview = false): Map<string, ProviderRoute> {
+  const file = flagStr(a, 'routes-file');
+  const routes = new Map<string, ProviderRoute>();
+  if (!file) return routes;
+  const json: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(json) || json.length > 16) throw new UsageError('The routes file must contain an array of at most 16 provider settings');
+  for (const entry of json) {
+    const config = routeSchema.parse(entry);
+    if (config.id === 'basalt' || routes.has(config.id)) throw new UsageError('Provider IDs must be distinct and basalt is reserved');
+    const credential = preview ? undefined : process.env[`BLACKWALL_KEY_${config.id.toUpperCase().replaceAll('-', '_')}`];
+    const route = providerRoute(config, { ...(credential ? { credential } : {}), consent: !preview && a.flags.has('allow-remote') });
+    if (!preview && route.remote && (!route.consent || !route.credential || flagInt(a, 'max-spend-micros', 0) <= 0)) {
+      throw new UsageError(`Remote route ${config.id} requires preview, --allow-remote, a session key, and --max-spend-micros`);
+    }
+    routes.set(config.id, route);
+  }
+  return routes;
+}
+
+function harnessFromArgs(a: Args, required: boolean) {
+  const visibility = selectionFlag(a, 'visibility', VISIBILITIES);
+  const memory = selectionFlag(a, 'memory', MEMORY_MODES);
+  const snapshot = flagStr(a, 'snapshot');
+  const routes = {
+    defender: flagStr(a, 'defender-provider'), analyst: flagStr(a, 'analyst-provider'), coordinator: flagStr(a, 'coordinator-provider'), opposition: flagStr(a, 'opposition-provider'),
+  };
+  if (!required && !visibility && !memory && !snapshot && !Object.values(routes).some(Boolean) && !['max-requests', 'max-tokens', 'max-spend-micros'].some((flag) => a.flags.has(flag))) return;
+  return harnessSchema.parse({ visibility, memory, snapshot, routes,
+    maxRequests: flagInt(a, 'max-requests', 160), maxTokens: flagInt(a, 'max-tokens', 500_000), maxSpendMicros: flagInt(a, 'max-spend-micros', 0),
+  });
+}
+
+function lessonFor(snapshot: string | undefined) {
+  if (!snapshot) return {};
+  const store = new Store(process.env.BLACKWALL_DATA_DIR ?? join(REPO_ROOT, 'data'));
+  try {
+    const lesson = store.getLesson(snapshot);
+    if (!lesson?.passed || store.listLessons().active !== snapshot) throw new UsageError('Select the active validated lesson snapshot');
+    return { lesson: lesson.lesson };
+  } finally { store.close(); }
+}
+
+async function cmdLessons(a: Args): Promise<number> {
+  const [action = 'list', value] = a.positional;
+  const store = new Store(process.env.BLACKWALL_DATA_DIR ?? join(REPO_ROOT, 'data'));
+  try {
+    if (action === 'list') console.log(JSON.stringify(store.listLessons(), null, 2));
+    else if (action === 'propose' && value) console.log(JSON.stringify(proposeLessons(JSON.parse(readFileSync(value, 'utf8')) as RunRecord), null, 2));
+    else if (action === 'validate' && value) console.log(JSON.stringify(store.saveLesson(await validateLesson(lessonSchema.parse(JSON.parse(readFileSync(value, 'utf8'))))), null, 2));
+    else if (action === 'promote' && value && store.promoteLesson(value)) console.log(`Active lesson snapshot ${value}`);
+    else throw new UsageError('Use lessons list, propose RECORD, validate LESSON_JSON, or promote a passing snapshot ID');
+    return 0;
+  } finally { store.close(); }
 }
 
 function orgFromArgs(a: Args): OrgSpec {
@@ -135,11 +198,14 @@ async function cmdRun(a: Args): Promise<number> {
   const url = flagStr(a, 'provider-url');
   const org = orgFromArgs(a);
   const opposition = oppositionFromArgs(a);
-  const setup = kind === 'model' ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock }) : undefined;
+  const modelOpposition = opposition?.actors.some((actor) => actor.policy === 'model');
+  const harness = harnessFromArgs(a, modelOpposition === true || ['specialists', 'multi-provider', 'hybrid'].includes(kind));
+  const providers = mock ? new Map() : routesFromArgs(a);
+  const setup = needsModel(kind) || modelOpposition ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock }) : undefined;
   try {
-    const src = kind === 'model' ? (setup!.source === 'mock' ? 'MOCK provider (not live inference)' : `live provider ${setup!.config.baseUrl}`) : 'rules';
+    const src = setup ? (setup.source === 'mock' ? 'MOCK provider (not live inference)' : 'live provider') : 'rules';
     console.log(`Blackwall run | seed ${seed} | defender ${kind} | org ${orgLabel(org)} (${orgHash(org).slice(0, 12)}) | incident at tick ${incidentAt} | evidence source: ${src}`);
-    const out = await runOne(seed, kind, { incidentAt, org, opposition, ...(setup ? { setup } : {}) });
+    const out = await runOne(seed, kind, { incidentAt, org, opposition, harness, providers, ...lessonFor(harness?.snapshot), ...(setup ? { setup } : {}) });
     console.log('\n' + timeline(out.record) + '\n\n' + summary(out));
     const file = saveRecord(out.record, flagStr(a, 'out') ?? join('runs', `run-seed${seed}-${kind}${setup?.source === 'mock' ? '-mock' : ''}.json`));
     console.log(`record saved: ${file}`);
@@ -187,25 +253,30 @@ async function cmdCompare(a: Args): Promise<number> {
   const url = flagStr(a, 'provider-url');
   const org = orgFromArgs(a);
   const opposition = oppositionFromArgs(a);
-  const setup = kinds.includes('model') ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock: a.flags.has('mock-provider') }) : undefined;
+  const modelOpposition = opposition?.actors.some((actor) => actor.policy === 'model');
+  const harness = harnessFromArgs(a, modelOpposition === true || kinds.some((kind) => ['specialists', 'multi-provider', 'hybrid'].includes(kind)));
+  if (harness?.visibility === 'debug' || harness?.memory === 'learning') throw new UsageError('Compare requires ranked visibility and a non-learning memory mode');
+  const mock = a.flags.has('mock-provider');
+  const providers = mock ? new Map() : routesFromArgs(a);
+  const setup = kinds.some(needsModel) || modelOpposition ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock }) : undefined;
   try {
     const outs: RunOutcome[] = [];
-    for (const k of kinds) outs.push(await runOne(seed, k, { incidentAt, org, opposition, ...(setup ? { setup } : {}) }));
+    for (const k of kinds) outs.push(await runOne(seed, k, { incidentAt, org, opposition, harness, providers, ...lessonFor(harness?.snapshot), ...(setup ? { setup } : {}) }));
     const col = (o: RunOutcome) => {
       const m = o.record.metrics;
       const opp = o.record.opposition;
       const lat = o.record.decisions.filter((d) => d.latencyMs > 0 && d.status !== 'missed').map((d) => d.latencyMs);
       const tok = o.record.decisions.reduce((s, d) => [s[0] + (d.usage?.promptTokens ?? 0), s[1] + (d.usage?.completionTokens ?? 0)] as [number, number], [0, 0] as [number, number]);
-      const modelDown = o.kind === 'model' && m.decisions.missed > 0 && m.decisions.accepted + m.decisions.waits + m.decisions.rejected === 0;
+      const modelDown = needsModel(o.kind) && m.decisions.missed > 0 && m.decisions.accepted + m.decisions.waits + m.decisions.rejected === 0;
       const p50 = percentile(lat, 50), p95 = percentile(lat, 95);
       return [
-        o.kind === 'model' ? (setup?.source === 'mock' ? 'MOCK provider' : 'live provider') : 'rules',
+        needsModel(o.kind) ? (setup?.source === 'mock' ? 'MOCK provider' : 'live provider') : 'rules',
         modelDown ? 'unavailable (missed decisions)' : 'ok',
         m.jobs.completed, m.jobs.blocked, m.jobs.dropped,
         `${m.decisions.accepted}/${m.decisions.rejected}/${m.decisions.missed}`,
         m.verification.failed, m.adaptation ? 'yes' : 'no',
         `${m.falsePositiveActions} / ${m.disruptionJobTicks}`, m.compromisedAssetTicks,
-        p50 === null ? '-' : `${p50} / ${p95}`, o.kind === 'model' ? `${tok[0]} / ${tok[1]}` : '-',
+        p50 === null ? '-' : `${p50} / ${p95}`, needsModel(o.kind) ? `${tok[0]} / ${tok[1]}` : '-',
         ...(opp ? [opp.actors.reduce((total, actor) => total + actor.plays, 0), opp.refused, opp.harmDealt] : []),
       ];
     };
@@ -214,11 +285,11 @@ async function cmdCompare(a: Args): Promise<number> {
     console.log(`Blackwall compare | seed ${seed} | org ${orgLabel(org)} | incident at tick ${incidentAt}${setup ? ` | model evidence: ${setup.source === 'mock' ? 'MOCK (not live inference)' : 'live endpoint (see defender status)'}` : ''}\n`);
     const comparison = outs[0]?.record.config.opposition;
     if (comparison) {
-      const mode = comparison.trace ? 'paired fixed trace' : comparison.actors.some((actor) => actor.policy === 'adaptive') ? 'interactive adaptive matches' : 'seeded opposition';
+      const mode = comparison.trace ? 'paired fixed trace' : comparison.actors.some((actor) => actor.policy === 'adaptive' || actor.policy === 'model') ? 'interactive matches' : 'seeded opposition';
       console.log(`Opposition: ${comparison.scenario} / ${comparison.difficulty} / ${comparison.mode} | ${mode}`);
       labels.push('opposition actor plays', 'opposition refusals', 'opposition harm');
     }
-    console.log(table(['metric', ...kinds.map((k) => (k === 'model' ? `model[${setup!.source}]` : k))], labels.map((l, i) => [l, ...cols.map((c) => c[i]!)])));
+    console.log(table(['metric', ...kinds.map((k) => (needsModel(k) ? `${k}[${setup!.source}]` : k))], labels.map((l, i) => [l, ...cols.map((c) => c[i]!)])));
     console.log('\nstate hashes: ' + outs.map((o) => `${o.kind}=${o.record.finalStateHash.slice(0, 12)}`).join('  '));
     return 0;
   } finally {
@@ -235,6 +306,7 @@ async function cmdEpisodes(a: Args): Promise<number> {
   const incidentAt = flagInt(a, 'incident-at', 5);
   const org = orgFromArgs(a);
   const opposition = oppositionFromArgs(a, 'adaptive-duel');
+  if (opposition?.actors.some((actor) => actor.policy === 'model')) throw new UsageError('Use run or compare for model-selected opposition');
   const rows = [];
   for (let seed = firstSeed; seed < firstSeed + count; seed++) {
     const { record } = await runOne(seed, kind, { incidentAt, org, opposition });
@@ -283,6 +355,36 @@ async function main(): Promise<number> {
     case 'trace': return cmdTrace(a);
     case 'org': return cmdOrg(a);
     case 'fixture': return cmdFixture();
+    case 'lessons': return cmdLessons(a);
+    case 'provider-preview': {
+      const routes = routesFromArgs(a, true);
+      if (routes.size === 0) throw new UsageError('provider-preview requires --routes-file');
+      const sample = buildPrompt(syntheticProjection());
+      console.log(JSON.stringify({ destinations: [...routes.values()].map((route) => ({ id: route.settings.id, url: route.destination.href, remote: route.remote })),
+        defender: { system: sample.system, observation: JSON.parse(sample.user) }, opposition: { tick: 6, episodeLength: 40, budgetRemaining: 25, legalPlays: [], zoneIds: [], history: [] },
+      }, null, 2));
+      return 0;
+    }
+    case 'roles':
+    case 'transitions': {
+      const path = a.positional[0];
+      if (!path) throw new UsageError(`${a.cmd} needs a record file`);
+      const record = JSON.parse(readFileSync(path, 'utf8')) as RunRecord;
+      if (a.cmd === 'transitions') {
+        const transitions = exportTransitions(record);
+        const out = flagStr(a, 'out');
+        if (out) console.log(`transitions saved: ${saveRecord({ transitions }, out)} (${transitions.length})`);
+        else console.log(JSON.stringify({ transitions }, null, 2));
+        return 0;
+      }
+      const tick = flagInt(a, 'tick', record.decisions.at(-1)?.tick ?? record.oppositionDecisions?.at(-1)?.tick ?? 0);
+      const observer = selectionFlag(a, 'view', ['observer', 'defender'] as const) === 'observer';
+      const decisions = record.config.harness?.visibility === 'debug' && !observer ? [] : record.decisions.filter((decision) => decision.tick === tick);
+      console.log(JSON.stringify({ tick, decisions, transitions: exportTransitions({ ...record, decisions }),
+        ...(observer ? { opposition: record.oppositionDecisions?.filter((decision) => decision.tick === tick), effects: record.opposition?.plays.filter((play) => play.tick === tick) } : {}),
+      }, null, 2));
+      return 0;
+    }
     default: throw new UsageError(`unknown command "${a.cmd}"`);
   }
 }

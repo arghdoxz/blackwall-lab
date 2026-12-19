@@ -4,6 +4,7 @@ import { SCENARIO_ID } from './world';
 import type { OrgSource, OrgSpec } from './org/types';
 import type { RngStreamInfo } from './rng';
 import type { OppositionConfig, OppositionSummary } from './opposition/types';
+import { checkHarnessDecision, HARNESS_VERSION, scopedProjection, type HarnessConfig, type OppositionDecider, type OppositionDecisionRecord, type RoleAudit } from './harness';
 
 export interface DecisionRecord {
   tick: number;
@@ -19,6 +20,7 @@ export interface DecisionRecord {
   sanitizedRequest?: unknown;
   sanitizedResponse?: unknown;
   reportedModel?: string;
+  roles?: RoleAudit[];
 }
 
 export interface RunRecord {
@@ -26,8 +28,8 @@ export interface RunRecord {
   runId: string;
   seed: number;
   scenarioId: string;
-  versions: { engineVersion: string; rulesVersion: string; promptVersion?: string };
-  config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource; opposition?: OppositionConfig };
+  versions: { engineVersion: string; rulesVersion: string; promptVersion?: string; harnessVersion?: string };
+  config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource; opposition?: OppositionConfig; harness?: HarnessConfig };
   /** Hash of the canonical org spec the run was played on. */
   orgHash: string;
   /** Set on records migrated from an older schema (replayed by event/metrics match, not state hash). */
@@ -47,6 +49,7 @@ export interface RunRecord {
   lineage?: RunLineage;
   /** Opposition outcome summary (observer-only); absent on the legacy First Contact path. */
   opposition?: OppositionSummary;
+  oppositionDecisions?: OppositionDecisionRecord[];
 }
 
 export interface RunLineage {
@@ -84,6 +87,8 @@ export interface RunOptions {
   deferIncident?: boolean;
   /** Autonomous opposition config; absent = legacy First Contact path. */
   opposition?: OppositionConfig | undefined;
+  harness?: HarnessConfig | undefined;
+  oppositionDecider?: OppositionDecider | undefined;
 }
 
 export class Run {
@@ -95,15 +100,23 @@ export class Run {
   private incidentAt: number | null;
   private decisions: DecisionRecord[] = [];
   private inflight: AbortController | null = null;
+  private requestStartedAt: number | null = null;
   private busy = false;
   private defenderKind: string;
   private retryable: { revision: number } | null = null;
   private deferIncident: boolean;
   private deciderFromTick: number | null;
+  private modelOpposition: boolean;
+  private oppositionDecisions: OppositionDecisionRecord[] = [];
+  private oppositionDecider: OppositionDecider | undefined;
+  private harness: HarnessConfig | undefined;
 
   constructor(opts: RunOptions) {
     this.engine = new Engine({ seed: opts.seed, ...(opts.org ? { org: opts.org } : {}), ...(opts.runId ? { runId: opts.runId } : {}), ...(opts.episodeLength ? { episodeLength: opts.episodeLength } : {}), ...(opts.actionBudget ? { actionBudget: opts.actionBudget } : {}), ...(opts.opposition ? { opposition: opts.opposition } : {}) });
     this._decider = opts.decider;
+    this.modelOpposition = opts.opposition?.actors.some((actor) => actor.policy === 'model') ?? false;
+    this.oppositionDecider = opts.oppositionDecider;
+    this.harness = opts.harness;
     this.deferIncident = opts.deferIncident === true;
     this.deciderFromTick = opts.decider ? 0 : null;
     this.incidentAt = opts.incidentAt ?? null;
@@ -117,6 +130,7 @@ export class Run {
   get isBusy(): boolean {
     return this.busy;
   }
+  get inferenceStartedAt(): number | null { return this.status === 'stopped' ? null : this.requestStartedAt; }
   /** True when a missed decision at the current revision can be re-requested. */
   get canRetry(): boolean {
     return !this.busy && !!this._decider && this.status !== 'stopped' && !!this.retryable && this.retryable.revision === this.engine.revision;
@@ -145,6 +159,14 @@ export class Run {
   restoreDecisions(list: DecisionRecord[]): void {
     this.decisions = list.map((d) => ({ ...d }));
   }
+  restoreOpposition(list: OppositionDecisionRecord[], decider?: OppositionDecider): void {
+    this.oppositionDecisions = list.map((entry) => ({ ...entry }));
+    this.oppositionDecider = decider;
+  }
+
+  configureHarness(config: HarnessConfig | undefined): void {
+    this.harness = config;
+  }
   setLineage(l: RunLineage): void {
     this.lineage = l;
   }
@@ -164,6 +186,19 @@ export class Run {
 
   projection() {
     return this.engine.projection();
+  }
+  roleProjection() {
+    const raw = this.projection();
+    if (!this.harness) return raw;
+    const view = scopedProjection(raw, this.harness, this.events, this.harness.visibility === 'investigation' ? this.engine.inspectedSessions() : []);
+    if (this.harness.visibility === 'current' || this.harness.memory === 'ablation') return view;
+    const visible = new Set(view.inventory.map((asset) => asset.id));
+    return {
+      ...view,
+      organizationGraph: this.engine.graph('defender').filter((node) => visible.has(node.id)).map((node) => ({ assetId: node.id, upstream: node.upstream.filter((id) => visible.has(id)) })),
+      episodeHistory: this.engine.observedOutcomes().filter((outcome) => visible.has(outcome.targetId)).slice(-12)
+        .map(({ tick, result, action, targetId }) => ({ tick, result, action, targetId })),
+    };
   }
   spectatorView() {
     return this.engine.spectatorView();
@@ -196,7 +231,19 @@ export class Run {
         this.engine.beginIncident();
         this.markTick(); // tick-0 hash reflects the incident whether it was begun manually or by schedule
       }
-      const adv = this.engine.advance();
+      const modelTurns = this.engine.oppositionModelTurns();
+      const revision = this.engine.revision;
+      const nextTick = this.tick + 1;
+      const choices = modelTurns.length ? await this.chooseOpposition(modelTurns) : undefined;
+      if (this.engine.frozen) {
+        if (modelTurns.length) this.engine.log('opposition_cancelled', { scheduledTick: nextTick }, 'harness');
+        return { tick: this.tick, advanced: false, decisionRequested: false, outcome: 'cancelled', complete: true, newEvents: this.engine.events.slice(from) };
+      }
+      if (choices && (revision !== this.engine.revision || nextTick !== this.tick + 1)) {
+        return { tick: this.tick, advanced: false, decisionRequested: false, outcome: 'cancelled', reason: 'stale_opposition_turn', complete: false, newEvents: this.engine.events.slice(from) };
+      }
+      const adv = this.engine.advance(choices && new Map(choices.map(({ actorId, result }) => [actorId, result])));
+      if (choices) this.oppositionDecisions.push(...choices);
       let outcome: StepOutcome = 'none';
       if (adv.decisionNeeded) {
         if (this._decider) outcome = await this.requestDecision();
@@ -214,11 +261,11 @@ export class Run {
     }
   }
 
-  async runToEnd(onStep?: (r: StepResult) => void): Promise<void> {
+  async runToEnd(onStep?: (r: StepResult) => void, pauseOnMiss = false): Promise<void> {
     while (!this.isComplete) {
       const r = await this.step();
       onStep?.(r);
-      if (!r.advanced) break;
+      if (!r.advanced || (pauseOnMiss && r.outcome === 'missed')) break;
     }
   }
 
@@ -243,26 +290,56 @@ export class Run {
     this.inflight?.abort();
   }
 
+  private async chooseOpposition(turns: ReturnType<Engine['oppositionModelTurns']>): Promise<OppositionDecisionRecord[]> {
+    const ac = new AbortController();
+    this.inflight = ac;
+    this.requestStartedAt = Date.now();
+    const tick = this.tick + 1;
+    const envelope: Envelope = { runId: this.engine.runId, tick, revision: this.engine.revision };
+    const choices: OppositionDecisionRecord[] = [];
+    let onAbort!: () => void;
+    const aborted = new Promise<null>((resolve) => { onAbort = () => resolve(null); ac.signal.addEventListener('abort', onAbort, { once: true }); });
+    try {
+      for (const { actorId, observation } of turns) {
+        if (ac.signal.aborted) break;
+        const result = await Promise.race([
+          Promise.resolve().then(() => this.oppositionDecider?.choose(actorId, observation, envelope, ac.signal)).catch(() => undefined), aborted,
+        ]);
+        if (ac.signal.aborted) break;
+        choices.push({ tick, actorId, ...(result ?? { result: { status: 'missed' } }) });
+      }
+      return choices;
+    } finally {
+      ac.signal.removeEventListener('abort', onAbort);
+      this.inflight = null;
+      this.requestStartedAt = null;
+    }
+  }
+
   private async requestDecision(): Promise<StepOutcome> {
     const decider = this._decider!;
-    const projection = this.engine.projection();
+    const raw = this.engine.projection();
+    const harness = decider.source === 'replay' ? undefined : this.harness;
+    const projection = harness ? this.roleProjection() : raw;
     const env: Envelope = { runId: projection.runId, tick: projection.tick, revision: projection.revision };
     this.engine.log('decision_requested', { revision: env.revision }, 'harness');
     const ac = new AbortController();
     this.inflight = ac;
+    this.requestStartedAt = decider.source === 'rules' || decider.source === 'replay' ? null : Date.now();
     const aborted = new Promise<'aborted'>((res) => ac.signal.addEventListener('abort', () => res('aborted'), { once: true }));
-    const pending: Promise<DecisionResult> = (async () => decider.decide(projection, ac.signal))().catch(
+    const pending: Promise<DecisionResult> = (async () => decider.decide(projection, ac.signal, harness?.visibility === 'debug' ? this.spectatorView() : undefined))().catch(
       (e: unknown): DecisionResult => ({ ok: false, error: { code: 'decider_exception', message: String((e as Error)?.message ?? e) }, latencyMs: 0, attempts: 0 }),
     );
     const first = await Promise.race([pending, aborted]);
     this.inflight = null;
-    const base = { tick: env.tick, revision: env.revision, origin: decider.origin };
+    this.requestStartedAt = null;
+    const base = { tick: env.tick, revision: env.revision, origin: first === 'aborted' ? decider.origin : first.origin ?? decider.origin };
     if (first === 'aborted' || (this.status as RunStatus) === 'stopped') {
       this.engine.logCancelled(decider.origin, 'stopped');
       this.decisions.push({ ...base, status: 'cancelled', latencyMs: 0, attempts: 0 });
       // A late result is routed through the envelope check: the frozen engine rejects it, world untouched.
       void pending.then((late) => {
-        if (late.ok) this.engine.applyDecision(env, late.decision, decider.origin);
+        if (late.ok && !harness) this.engine.applyDecision(env, late.decision, decider.origin);
       });
       return 'cancelled';
     }
@@ -274,16 +351,18 @@ export class Run {
       ...(result.sanitizedRequest !== undefined ? { sanitizedRequest: result.sanitizedRequest } : {}),
       ...(result.sanitizedResponse !== undefined ? { sanitizedResponse: result.sanitizedResponse } : {}),
       ...(result.reportedModel ? { reportedModel: result.reportedModel } : {}),
+      ...(result.roles ? { roles: result.roles } : {}),
     };
-    if (!result.ok || !result.decision) {
-      const error = result.error ?? { code: 'no_decision', message: 'decider returned no decision' };
-      this.engine.logMissed(decider.origin, error);
+    const scoped = harness && result.decision ? checkHarnessDecision(projection, result.decision) : undefined;
+    if (!result.ok || !result.decision || scoped?.ok === false) {
+      const error = scoped?.ok === false ? { code: 'invalid_decision', message: scoped.reason } : result.error ?? { code: 'no_decision', message: 'decider returned no decision' };
+      this.engine.logMissed(base.origin, error);
       this.decisions.push({ ...base, status: 'missed', reason: `${error.code}: ${error.message}`.slice(0, 300), ...meta });
       this.retryable = { revision: this.engine.revision };
       return 'missed';
     }
     this.retryable = null;
-    const applied = this.engine.applyDecision(env, result.decision, decider.origin);
+    const applied = this.engine.applyDecision(env, result.decision, base.origin);
     this.decisions.push({ ...base, status: applied.accepted ? 'accepted' : 'rejected', candidate: result.decision, ...(applied.reason ? { reason: applied.reason } : {}), ...meta });
     return applied.accepted ? 'accepted' : 'rejected';
   }
@@ -296,8 +375,8 @@ export class Run {
       runId: this.engine.runId,
       seed: this.engine.seed,
       scenarioId: oppCfg?.scenario ?? SCENARIO_ID,
-      versions: { ...this.engine.versions(), ...(this._decider?.promptVersion ? { promptVersion: this._decider.promptVersion } : {}) },
-      config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source, ...(oppCfg ? { opposition: oppCfg } : {}) },
+      versions: { ...this.engine.versions(), ...(this._decider?.promptVersion ? { promptVersion: this._decider.promptVersion } : {}), ...(this.harness || this.modelOpposition ? { harnessVersion: HARNESS_VERSION } : {}) },
+      config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source, ...(oppCfg ? { opposition: oppCfg } : {}), ...(this.harness ? { harness: this.harness } : {}) },
       orgHash: this.engine.orgHash,
       defender: { kind: this.defenderKind, origin: this._decider?.origin ?? 'none', source: this._decider?.source ?? 'none' },
       ...(this.deciderFromTick !== null ? { deciderFromTick: this.deciderFromTick } : {}),
@@ -310,6 +389,7 @@ export class Run {
       tickHashes: { ...this.tickHashes },
       ...(this.lineage ? { lineage: this.lineage } : {}),
       ...(oppSum ? { opposition: oppSum } : {}),
+      ...(this.modelOpposition ? { oppositionDecisions: this.oppositionDecisions } : {}),
     };
   }
 }

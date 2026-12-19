@@ -64,9 +64,9 @@ export function compactProjection(p: DefenderProjection): Record<string, unknown
   };
 }
 
-export function buildJsonSchema(p: DefenderProjection): Record<string, unknown> {
+export function buildJsonSchema(p: DefenderProjection, compact = true): Record<string, unknown> {
   const actions = p.availableActions;
-  const shown = p.inventory.length > COMPACT_ABOVE ? shownIds(p) : null;
+  const shown = compact && p.inventory.length > COMPACT_ABOVE ? shownIds(p) : null;
   const targets = [...new Set(actions.flatMap((a) => p.legalTargets[a]))].filter((id) => !shown || shown.has(id) || id === 'none' || id === 'org');
   const evidenceIds = p.evidence.map((e) => e.id);
   return {

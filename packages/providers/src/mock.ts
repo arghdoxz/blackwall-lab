@@ -53,9 +53,12 @@ export async function startMockProvider(opts: MockOptions = {}): Promise<MockPro
             const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { messages: { role: string; content: string }[] };
             requests.push({ path: req.url ?? '', body });
             const user = body.messages.filter((m) => m.role === 'user')[0]!;
-            const p = JSON.parse(user.content) as DefenderProjection;
+            const p = JSON.parse(user.content) as DefenderProjection & { legalPlays?: { cardId: string; zoneId: string }[] };
             if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
-            const content = reply(behavior, p);
+            const play = p.legalPlays?.find((choice) => choice.cardId === 'integrity_drain') ?? p.legalPlays?.[0];
+            const content = p.legalPlays && behavior === 'policy'
+              ? JSON.stringify({ cardId: play?.cardId ?? null, zoneId: play?.zoneId ?? null })
+              : reply(behavior, p);
             const pt = Math.ceil(body.messages.reduce((n, m) => n + m.content.length, 0) / 4);
             send(200, {
               id: 'mock-1', object: 'chat.completion', model: modelId,

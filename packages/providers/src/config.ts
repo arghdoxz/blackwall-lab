@@ -27,10 +27,10 @@ export function assertLoopbackUrl(raw: string): URL {
   try {
     u = new URL(raw);
   } catch {
-    throw new ConfigError(`Provider baseUrl is not a valid URL: ${raw}`);
+    throw new ConfigError('Provider baseUrl is not a valid URL');
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new ConfigError(`Provider baseUrl must be http(s): ${raw}`);
-  if (u.username || u.password) throw new ConfigError('Provider baseUrl must not contain credentials');
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new ConfigError('Provider baseUrl must use HTTP or HTTPS');
+  if (u.username || u.password || u.search || u.hash) throw new ConfigError('Provider baseUrl must not contain credentials, a query or a fragment');
   if (!LOOPBACK.has(u.hostname)) {
     throw new ConfigError(
       `Refusing non-loopback provider host "${u.hostname}". Phase 01 only allows 127.0.0.1, localhost or ::1 (cloud/remote providers are opt-in in a later phase).`,

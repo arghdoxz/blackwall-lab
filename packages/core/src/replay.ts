@@ -64,6 +64,7 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
   const mode: ReplayMode = legacy ? 'legacy-event-match' : 'state-hash';
   const org = opts.org ?? resolveOrg(record.config.org);
   const queue = record.decisions.filter((d) => d.status !== 'cancelled');
+  const oppositionQueue = [...(record.oppositionDecisions ?? [])];
   let desync: string | null = null;
   // The replay decider reports the ORIGINAL origin of the decision it re-applies: pending expectations carry the origin and are part of the state hash.
   let currentOrigin: Origin = 'replay';
@@ -98,7 +99,17 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
   }
   const run = new Run({
     seed: record.seed, org, runId: opts.runId ?? record.runId, decider: fromTick === 0 ? decider : null, incidentAt: record.config.incidentAtTick,
-    episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget, defenderKind: 'replay', deferIncident: true, opposition: record.config.opposition,
+    episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget, defenderKind: 'replay', deferIncident: true, opposition: record.config.opposition, harness: record.config.harness,
+    oppositionDecider: {
+      async choose(actorId, _observation, envelope) {
+        const next = oppositionQueue.shift();
+        if (next?.tick !== envelope.tick || next.actorId !== actorId) {
+          desync = `opposition decision missing for ${actorId} on tick ${envelope.tick}`;
+          return { result: { status: 'missed' } };
+        }
+        return { result: next.result };
+      },
+    },
   });
   if (!legacy && run.engine.orgHash !== record.orgHash) {
     desync = `org hash mismatch: record ${record.orgHash} vs regenerated ${run.engine.orgHash}`;
@@ -125,7 +136,7 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
     if (opts.yieldEvery && ++steps % opts.yieldEvery === 0) await new Promise<void>((res) => setImmediate(res));
     if (!r.advanced) break;
   }
-  const leftover = queue.length;
+  const leftover = queue.length + oppositionQueue.length;
   if (until === undefined && leftover > 0) desync ??= `${leftover} recorded decision(s) were not consumed by the replay`;
   if (until !== undefined) {
     const expected = record.tickHashes?.[until];

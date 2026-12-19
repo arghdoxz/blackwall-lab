@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ACTOR_POLICIES, CARD_BY_ID, CARD_FAMILIES, DIFFICULTIES, LEGACY_SCHEMA, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, RECORD_SCHEMA, SCENARIO_IDS, canonicalJson, lastRecordedTick, migrateRecord, oppositionConfigSchema, orgHash, replayRecord, resolveOrg, type RunRecord } from '@blackwall/core';
+import { ACTOR_POLICIES, CARD_BY_ID, CARD_FAMILIES, DIFFICULTIES, HARNESS_VERSION, LEGACY_SCHEMA, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, RECORD_SCHEMA, SCENARIO_IDS, canonicalJson, decisionSchema, harnessSchema, lastRecordedTick, migrateRecord, oppositionConfigSchema, orgHash, playSchema, replayRecord, resolveOrg, type RunRecord } from '@blackwall/core';
 
 export class ImportError extends Error {
   constructor(readonly code: string, message: string) {
@@ -14,6 +14,16 @@ const orgSource = z.discriminatedUnion('kind', [
 /** Imported records are replayed on the server: cap the work (the org size is capped by the org schema). */
 export const MAX_IMPORT_EPISODE = 200;
 const str = z.string().max(400);
+const count = z.number().int().nonnegative();
+const modelPlay = z.union([z.strictObject({ status: z.literal('choice'), play: playSchema }), z.strictObject({ status: z.enum(['pass', 'missed', 'invalid']) })]);
+const roleAudit = z.strictObject({
+  role: z.enum(['analyst', 'coordinator', 'defender', 'opposition', 'rules']), provider: str, source: z.enum(['rules', 'live', 'mock']).optional(),
+  input: z.unknown(), output: z.union([decisionSchema, modelPlay]).optional(), status: z.enum(['proposed', 'chosen', 'missed', 'invalid']),
+  reason: str.optional(), latencyMs: count, attempts: count.max(3), model: str.optional(),
+  parameters: z.strictObject({ maxOutputTokens: count, temperature: z.number().min(0).max(2).optional(), promptVersion: str, configuredModel: str.optional(), adapter: str.optional() }).optional(),
+  usage: z.strictObject({ promptTokens: count.optional(), completionTokens: count.optional(), totalTokens: count.optional() }).optional(),
+  reservation: z.strictObject({ requests: count.max(3), tokens: count, spendMicros: count }).optional(),
+});
 const decisionRecord = z.strictObject({
   tick: z.number().int().min(0).max(100000), revision: z.number().int().min(0).max(100000), origin: str,
   status: z.enum(['accepted', 'rejected', 'missed', 'cancelled']),
@@ -21,10 +31,10 @@ const decisionRecord = z.strictObject({
   latencyMs: z.number().min(0), attempts: z.number().int().min(0),
   usage: z.unknown().optional(), estimatedPromptTokens: z.number().optional(),
   sanitizedRequest: z.unknown().optional(), sanitizedResponse: z.unknown().optional(), reportedModel: str.optional(),
+  roles: z.array(roleAudit).max(3).optional(),
 });
 const event = z.strictObject({ seq: z.number().int().min(0), tick: z.number().int().min(0), type: str, origin: str.optional(), data: z.record(z.string(), z.unknown()) });
 
-const count = z.number().int().nonnegative();
 const actorId = z.string().regex(/^[a-z0-9-]{1,24}$/);
 const ledger = { budget: count, spent: count };
 const oppositionSummary = z.strictObject({
@@ -50,10 +60,10 @@ export const recordSchema = z.strictObject({
   runId: z.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/),
   seed: z.number().int().min(0).max(4294967295),
   scenarioId: str,
-  versions: z.strictObject({ engineVersion: str, rulesVersion: str, promptVersion: str.optional() }),
+  versions: z.strictObject({ engineVersion: str, rulesVersion: str, promptVersion: str.optional(), harnessVersion: z.literal(HARNESS_VERSION).optional() }),
   config: z.strictObject({
     episodeLength: z.number().int().min(1).max(MAX_IMPORT_EPISODE), actionBudget: z.number().int().min(0).max(1000),
-    incidentAtTick: z.number().int().min(0).max(1000).nullable(), org: orgSource, opposition: oppositionConfigSchema.optional(),
+    incidentAtTick: z.number().int().min(0).max(1000).nullable(), org: orgSource, opposition: oppositionConfigSchema.optional(), harness: harnessSchema.optional(),
   }),
   orgHash: z.string().min(8).max(128),
   legacy: z.boolean().optional(),
@@ -68,6 +78,7 @@ export const recordSchema = z.strictObject({
   tickHashes: z.record(z.string().regex(/^\d+$/), z.string().min(8).max(128)).optional(),
   lineage: z.strictObject({ parentRunId: str, parentRecordHash: str.optional(), branchTick: z.number().int().min(0), parentHashAtTick: z.string().max(128) }).optional(),
   opposition: oppositionSummary.optional(),
+  oppositionDecisions: z.array(z.strictObject({ tick: count.max(MAX_IMPORT_EPISODE), actorId, result: modelPlay, audit: roleAudit.optional() })).max(MAX_IMPORT_EPISODE * 8).optional(),
 });
 
 /**
@@ -96,7 +107,9 @@ export async function validateImport(raw: unknown): Promise<{ record: RunRecord;
     throw new ImportError('invalid_record', parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ').slice(0, 400));
   }
   const record = parsed.data as unknown as RunRecord;
-  if (record.legacy && (record.config.opposition || record.opposition)) throw new ImportError('invalid_record', 'legacy records cannot contain opposition');
+  if (record.legacy && (record.config.opposition || record.opposition || record.config.harness || record.oppositionDecisions || record.decisions.some((decision) => decision.roles))) throw new ImportError('invalid_record', 'legacy records cannot contain harness data');
+  const modelOpposition = record.config.opposition?.actors.some((actor) => actor.policy === 'model') ?? false;
+  if (modelOpposition !== Boolean(record.oppositionDecisions)) throw new ImportError('invalid_record', 'Model opposition must carry its recorded decisions');
   if (record.status === 'stopped') throw new ImportError('stopped_unsupported', 'stopped runs cannot be imported (a frozen world is not replayable)');
   let org;
   try {

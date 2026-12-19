@@ -241,7 +241,13 @@ export class Opposition {
   }
 
   /** One controller step at `tick` (called after the incident has begun, before card effects). */
-  turn(tick: number, log: OppLog): void {
+  modelTurns(tick: number): { actorId: string; observation: OpponentObservation }[] {
+    if (this.start === null) return [];
+    return this.cfg.actors.filter((actor) => actor.policy === 'model' && tick >= (this.nextTurn.get(actor.id) ?? 0))
+      .map((actor) => ({ actorId: actor.id, observation: this.observe(actor.id, tick) }));
+  }
+
+  turn(tick: number, log: OppLog, modelPlays?: ReadonlyMap<string, import('./types').ModelPlay>): void {
     if (this.start === null) return;
     this.ambient(tick, log);
     const usedZones = new Set<string>();
@@ -254,7 +260,17 @@ export class Opposition {
       const obs = this.observe(actor.id, tick);
       let raw: unknown = null;
       try {
-        raw = impl.choose(obs, this.actorRng.get(actor.id)!);
+        if (actor.policy === 'model') {
+          const result = modelPlays?.get(actor.id);
+          if (result?.status === 'pass') continue;
+          if (result?.status !== 'choice') {
+            this.refuse(log, actor.id, result?.status === 'invalid' ? 'invalid_model_play' : 'missed_model_play');
+            continue;
+          }
+          raw = result.play;
+        } else {
+          raw = impl.choose(obs, this.actorRng.get(actor.id)!);
+        }
       } catch {
         this.refuse(log, actor.id, 'actor_error');
         continue;

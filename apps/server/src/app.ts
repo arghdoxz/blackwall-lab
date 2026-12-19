@@ -3,8 +3,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, firstContactOrg, generateOrg, orgHash, resolveOpposition, type OrgSpec } from '@blackwall/core';
-import { ConfigError, loadConfig, providerTest, startMockProvider, type MockProvider, type ProviderConfig } from '@blackwall/providers';
+import { DEFENDERS, DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, exportTransitions, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, resolveOpposition, validateLesson, type OrgSpec } from '@blackwall/core';
+import { ConfigError, ProviderScheduler, buildPrompt, createHarness, loadConfig, providerRoute, providerTest, routeSchema, startMockProvider, syntheticProjection, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
 import { ImportError, validateImport } from './importer';
 import { Mutex } from './mutex';
@@ -65,11 +65,11 @@ const previewQuery = z.object({
 const saveBody = z.object({ label: z.string().max(80).optional() }).strict();
 const branchBody = z.object({
   atTick: z.number().int().min(0).max(100000),
-  defender: z.enum(['none', 'playbook', 'adaptive', 'model']),
+  defender: z.enum(DEFENDERS),
   mockProvider: z.boolean().optional(),
 }).strict();
 
-const opponents = ['scripted', 'random', 'adaptive'] as const;
+const opponents = ['scripted', 'random', 'adaptive', 'model'] as const;
 const createRunBody = z.object({
   org: orgChoice.optional(),
   opposition: z.strictObject({
@@ -77,8 +77,9 @@ const createRunBody = z.object({
     opponent: z.enum(opponents).optional(), coordinated: z.boolean().optional(),
   }).optional(),
   seed: z.number().int().min(0).max(4294967295),
-  defender: z.enum(['none', 'playbook', 'adaptive', 'model']),
+  defender: z.enum(DEFENDERS),
   mockProvider: z.boolean().optional(),
+  harness: harnessSchema.optional(),
 }).strict();
 const testBody = z.object({ mockProvider: z.boolean().optional() }).strict();
 const emptyBody = z.object({}).strict();
@@ -90,6 +91,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const runsDir = opts.runsDir ?? fileURLToPath(new URL('../../../runs', import.meta.url));
   const token = opts.token ?? randomBytes(32).toString('hex');
   const lock = new Mutex();
+  const scheduler = new ProviderScheduler((signal) => lock.acquire(signal));
+  const providers = new Map<string, ProviderRoute>();
+  const previews = new Map<string, { route: ProviderRoute; expires: number }>();
   let mock: MockProvider | null = null;
   let mockStarting: Promise<MockProvider> | null = null;
   let port = 0;
@@ -116,7 +120,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   };
   const dataDir = opts.dataDir ?? process.env.BLACKWALL_DATA_DIR ?? fileURLToPath(new URL('../../../data', import.meta.url));
   const store = new Store(dataDir);
-  const manager = new RunManager({ runsDir, lock, store, providerFor });
+  const manager = new RunManager({ runsDir, lock, store, providerFor, scheduler, providers });
 
   async function readJson(req: IncomingMessage, maxBody: number): Promise<unknown> {
     if (req.method === 'GET' || req.method === 'HEAD') return undefined;
@@ -185,9 +189,69 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         release();
       }
     }
+    if (path === '/api/providers' && method === 'GET') {
+      return sendJson(res, 200, { routes: [...providers.values()].map(({ settings, remote }) => ({ id: settings.id, kind: settings.kind, model: settings.model, remote })) });
+    }
+    if (path === '/api/providers/preview' && method === 'POST') {
+      const settings = parse(routeSchema, body);
+      if (settings.id === 'basalt') throw new HttpError(400, 'reserved_route');
+      let route: ProviderRoute;
+      try { route = providerRoute(settings); } catch (error) { throw new HttpError(400, 'provider_config', (error as Error).message); }
+      const previewId = randomBytes(12).toString('hex');
+      if (previews.size >= 20) previews.delete(previews.keys().next().value!);
+      previews.set(previewId, { route, expires: Date.now() + 300_000 });
+      const sample = buildPrompt(syntheticProjection());
+      return sendJson(res, 200, { previewId, destination: route.destination.href, remote: route.remote, sample: {
+        defender: { system: sample.system, observations: JSON.parse(sample.user) },
+        analystAndCoordinator: 'The same typed defender information with a role instruction and an optional validated recommendation',
+        opposition: { tick: 6, episodeLength: 40, budgetRemaining: 25, zoneIds: ['zone:operations'], legalPlays: [{ cardId: 'noise_burst', zoneId: 'zone:operations', cost: 2 }], history: [] },
+      } });
+    }
+    if (path === '/api/providers/activate' && method === 'POST') {
+      const b = parse(z.strictObject({ previewId: z.string().regex(/^[a-f0-9]{24}$/), consent: z.boolean(), credential: z.string().max(1000).optional() }), body);
+      const preview = previews.get(b.previewId);
+      if (!preview || preview.expires < Date.now()) throw new HttpError(409, 'preview_expired');
+      if (preview.route.remote && (!b.consent || !b.credential)) throw new HttpError(400, 'remote_consent_or_credential_required');
+      if (providers.size >= 16 && !providers.has(preview.route.settings.id)) throw new HttpError(409, 'provider_quota');
+      let route: ProviderRoute;
+      try { route = providerRoute(preview.route.settings, { consent: b.consent, ...(b.credential ? { credential: b.credential } : {}) }); }
+      catch (error) { throw new HttpError(400, 'provider_config', (error as Error).message); }
+      const previous = providers.get(route.settings.id);
+      if (previous) { previous.consent = false; delete previous.credential; }
+      providers.set(route.settings.id, route);
+      previews.delete(b.previewId);
+      return sendJson(res, 201, { id: route.settings.id, remote: route.remote });
+    }
+    if (seg[1] === 'providers' && seg[2] && method === 'DELETE') {
+      const route = providers.get(seg[2]);
+      if (route) { route.consent = false; delete route.credential; providers.delete(seg[2]); }
+      return sendJson(res, 200, { ok: true });
+    }
+    if (seg[1] === 'providers' && seg[2] && seg[3] === 'test' && method === 'POST') {
+      const route = providers.get(seg[2]);
+      if (!route) throw new HttpError(404, 'provider_not_found');
+      const b = parse(z.strictObject({ authorizeRemoteTest: z.boolean().default(false), maxSpendMicros: z.number().int().min(0).max(1_000_000_000).default(0) }), body);
+      if (route.remote && (!route.consent || !b.authorizeRemoteTest || !b.maxSpendMicros)) throw new HttpError(403, 'billable_test_requires_approval');
+      const config = harnessSchema.parse({ routes: { defender: route.settings.id }, maxSpendMicros: b.maxSpendMicros, maxRequests: 1 });
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+      const result = await createHarness({ kind: 'model', config, providers, scheduler }).decider.decide(syntheticProjection(), ac.signal);
+      if (ac.signal.aborted) return;
+      return sendJson(res, 200, result);
+    }
+    if (path === '/api/lessons' && method === 'GET') return sendJson(res, 200, store.listLessons());
+    if (path === '/api/lessons/validate' && method === 'POST') {
+      const { lesson } = parse(z.strictObject({ lesson: lessonSchema }), body);
+      return sendJson(res, 201, store.saveLesson(await validateLesson(lesson)));
+    }
+    if (path === '/api/lessons/promote' && method === 'POST') {
+      const { id } = parse(z.strictObject({ id: z.string().regex(/^[a-f0-9]{24}$/) }), body);
+      if (!store.promoteLesson(id)) throw new HttpError(409, 'lesson_not_validated');
+      return sendJson(res, 200, store.listLessons());
+    }
     if (path === '/api/runs' && method === 'POST') {
       const b = parse(createRunBody, body);
-      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org), b.opposition ? resolveOpposition(b.opposition) : undefined);
+      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org), b.opposition ? resolveOpposition(b.opposition) : undefined, b.harness);
       return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel(), orgHash: m.run.engine.orgHash });
     }
     if (path === '/api/scenarios' && method === 'GET') {
@@ -230,6 +294,27 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       const m = manager.get(seg[2]);
       if (!m) throw new HttpError(404, 'run_not_found');
       const action = seg[3];
+      if (action === 'roles' && method === 'GET') {
+        const query = parse(z.strictObject({ tick: z.coerce.number().int().min(0), view: viewQuery.default('defender') }), Object.fromEntries(url.searchParams));
+        const record = m.record();
+        const debug = record.config.harness?.visibility === 'debug';
+        const selected = debug && query.view === 'defender' ? [] : record.decisions.filter((decision) => decision.tick === query.tick);
+        return sendJson(res, 200, {
+          decisions: selected, transitions: exportTransitions({ ...record, decisions: selected }),
+          ...(query.view === 'observer' ? { opposition: record.oppositionDecisions?.filter((decision) => decision.tick === query.tick) ?? [],
+            effects: record.opposition?.plays.filter((play) => play.tick === query.tick) ?? [],
+            refusals: record.events.filter((event) => event.tick === query.tick && event.type === 'opposition_refused'),
+          } : {}),
+        });
+      }
+      if (action === 'transitions' && method === 'GET') {
+        if (m.busy) throw new HttpError(409, 'run_busy');
+        return sendJson(res, 200, { transitions: exportTransitions(m.record()) });
+      }
+      if (action === 'lessons' && method === 'GET') {
+        const record = m.record();
+        return sendJson(res, 200, { proposals: m.provenance === 'local' && record.config.harness?.memory === 'learning' ? proposeLessons(record) : [] });
+      }
       if (!action && method === 'GET') {
         const v = viewQuery.safeParse(url.searchParams.get('view') ?? 'defender');
         if (!v.success) throw new HttpError(400, 'invalid_view');
