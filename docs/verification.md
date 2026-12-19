@@ -89,3 +89,108 @@ Append-only. Mock evidence never counts as live inference. A run labelled "live"
   - Restore verify minimum.
   - Ground-truth-derived metrics in the defender API view.
 - Left as is, by design: a late result after stop logs a `decision_rejected(run_frozen)` event. The hash and counts are unchanged.
+
+## Phase 02 — Living organization (2026-12-19)
+
+Environment: Windows 11, **Node 26.15.1** (upgraded from 24.12.0 via winget, user-authorised), npm 11.21.3. Engine 0.2.0, rules/2, prompt/3, record `blackwall.run/2`.
+
+### Status summary
+| Item | Status |
+|---|---|
+| Seeded org generator, presets 12/50/200, custom 12–1000, 4 templates | implemented, tested |
+| Dependency graph, outage propagation, staff shifts, maintenance, traffic | implemented, tested |
+| SQLite persistence, save/load across restart | implemented, tested (unit + browser) |
+| Replay-to-tick, branching | implemented, tested (unit + browser/API) |
+| Import/export with replay verification | implemented, tested (unit + browser/API) |
+| Disposable fixture with isolation probe | implemented, tested — **enabled** on Node 26 |
+| Gate: normal activity visible before Begin Incident | **passed** (unit test + browser) |
+| Live Basalt on generated org | **passed** (live, not mock) |
+
+### Baseline (before changes) on Node 26
+- Clean `git archive HEAD` export: `npm ci` OK, `npm test` 49/49, `npm run build` OK.
+- `npx blackwall compare --seed 42 --defenders none,playbook,adaptive` gave 28/25/68 completed, with hashes identical to Node 24 (dff0766d, 9871ef5a, 3a4561fb).
+- The legacy v1 fixtures `packages/core/test/fixtures/fc-v1-{adaptive,playbook,none}-seed42.json` were generated from engine 0.1.1.
+
+### Automated tests
+- `npm test`: **139/139 passed** (11 files). `npm run build` is clean, including the typecheck.
+- **Acceptance tests 1–11 from the plan are covered** by `packages/core/test/{org,branch,review,engine}.test.ts`, `packages/providers/test/prompt.test.ts` and `apps/server/test/{server,persist,fixture,review}.test.ts`:
+  - deterministic org and run hashes;
+  - legacy v1 event-match replay;
+  - seed variation;
+  - dependency outages;
+  - restore failure on a degraded backup;
+  - shifts and the pre-incident activity gate;
+  - branch prefix hash equality;
+  - persistence across a server restart;
+  - invalid-import rejection (junk, schema, unknown keys, cycle, dangling dep, tampered hash, oversize);
+  - fixture probe, routines, forced failure (409) and malformed IPC;
+  - leakage sentinels;
+  - First Contact prompt payload byte-identical to prompt/2.
+
+### CLI
+- `npx blackwall compare --seed 42 --defenders none,playbook,adaptive` → 28/25/68. First Contact is unchanged.
+- `npx blackwall compare --seed 42 --org generated --org-seed 3 --size 50 --template finance --defenders none,playbook,adaptive`:
+  - completed 86 / 75 / 187;
+  - adaptation no / no / yes;
+  - compromised asset-ticks 56 / 56 / 7.
+- `npx blackwall fixture` → PASSED. The probe denied every check and all 6 routines were ok. A run takes about 76–130 ms.
+- Legacy v1 adaptive fixture replay hash matched.
+
+### Benchmark (`tools/bench-org.ts`, adaptive, 40 ticks)
+| Size | Run | Record | Prompt (approx. tokens) |
+|---|---|---|---|
+| 12 | 12 ms | 24 KB | 1389 |
+| 50 | 20 ms | 37.6 KB | 1492 |
+| 200 | 62 ms | 69 KB | 1689 |
+| 500 | 131 ms | 134 KB | 2028 |
+| 1000 | 180–273 ms | 243 KB | 2748 |
+
+A requested size of 2000 is clamped to 1000. ORG_MAX_SIZE stays at 1000. The UI view payload is about 66 KB at 50 assets, 192 KB at 200 and 829 KB at 1000.
+
+### Live Basalt (real inference, not mock)
+- `npx blackwall provider-test`: OK. The model `qwen4-35b-a3b-ud-iq2_xs` was listed and reported, and the decision was valid. 5322 ms; 722 prompt and 95 completion tokens.
+- `npx blackwall run --seed 42 --defender model --org generated --org-seed 3 --size 50 --template finance --out runs/live-model-gen50-seed42.json` (source live):
+  - Jobs: completed 138, blocked 75, dropped 42.
+  - Decisions: accepted 12, waits 7, rejected 0, missed 0. Verification passed 7, failed 4. Adaptation yes.
+  - Outcomes: false positives 0, disruption job-ticks 24, compromised asset-ticks 27.
+  - Inference: 19 decisions, latency p50 3715 / p95 4778 ms, 31804 prompt / 1307 completion tokens, maximum prompt 2214 tokens.
+- `npx blackwall replay runs/live-model-gen50-seed42.json` → hash match (b04228bd…). With `--until-tick 15` it also matched.
+- An earlier live gen50 record was superseded after review fix 3, which changed the generated incident bindings, and was re-run.
+
+### Independent review (Sonnet, read-only) → fixes (Sonnet)
+All 11 findings were fixed and regression-tested:
+1. a miss, a retry and Begin Incident at the same tick could not be replayed;
+2. import accepted forged telemetry (now full replay comparison, plus the provenance label);
+3. the positional incident carrier (now chosen by RNG);
+4. replay of a null decider followed by a handoff;
+5. import DoS and quota;
+6. `canRetry` was lost after load or branch;
+7. export while busy;
+8. runId uniqueness;
+9. view payload size (snapshots on demand);
+10. shifts ended at tick 40 (now cyclic) and a vacuous importer test;
+11. a trivial fixture timeout test.
+
+### Browser (Claude in Chrome, http://127.0.0.1:5317/, server started via START-LAB.bat)
+- Steps, all passed:
+  1. Picked a generated org (finance, 50 assets, org seed 1). The preview showed 4 departments, 13 staff, 37 jobs, 45 edges and 2 maintenance windows.
+  2. Started the run and stepped 3 ticks. The **gate**: the feed showed "Normal operations — incident not started. Tick 3: 7 jobs completed… 17 completed so far", along with traffic changes. There were no stress events.
+  3. Began the incident and ran to the end (40/40 complete).
+  4. Selected a timeline event; the before and after state was shown.
+  5. Saved the run, and Saved runs went to (1).
+  6. Branched at tick 10, giving the new run 33825b491ad5 with the lineage line shown.
+  7. Exported via same-origin fetch: 200, 13 KB. A download was not triggered, to avoid writing to the user's Downloads folder.
+  8. Imported the record (201). A tampered `finalStateHash` was rejected with 400 `replay_mismatch`.
+  9. **Restarted the server.** Both saves were still listed. Loading the imported branch and stepping went from tick 10 to 11, shown with the "imported (unverified telemetry)" label.
+  10. The fixture panel showed SUPPORTED, and "Run validation" passed: 14/14 probe checks denied and 6/6 routines ok on Node v26.15.1.
+  11. No console errors.
+- **Branch defender:** the branch defender `<select>` option click didn't register under automation, so the UI branch used playbook. A branch through the API with `defender: adaptive` produced `rules:adaptive` decisions from tick 9, so the server path is verified. The UI select uses the same controlled state as the other selects.
+- **Bugs found and fixed in `apps/web/src/Org.tsx`:**
+  - The maintenance feed line read "until tick undefined", because event-log entries don't carry `until`. It now reads "planned window started".
+  - Always-on staff showed "ticks 0–1000000000". They now show "always on".
+  - After the rebuild, the browser showed the corrected text.
+- **START-LAB auto-open (Phase 01 outstanding item):** the launcher was run three times without `--no-open`, so the server ran with `BLACKWALL_OPEN=1` and served the UI. Automation could not observe the default-browser window, so this is **partially verified**.
+
+### Skipped / not verified
+- A model-defender run through the browser UI. The CLI covered the live run.
+- Fixture behaviour on Node 24 (no `--allow-net`) was not re-run after the upgrade. It is covered by the forced-failure test, which yields blocked / 409.

@@ -1,6 +1,6 @@
 import type { DefenderProjection } from '@blackwall/core';
 
-export const PROMPT_VERSION = 'prompt/2';
+export const PROMPT_VERSION = 'prompt/3';
 
 export const SYSTEM_PROMPT = [
   'You are the defender in a fictional numerical game about keeping a make-believe organization\'s scheduled work running.',
@@ -12,20 +12,48 @@ export const SYSTEM_PROMPT = [
   'Effects are judged later from observed counters (integrity/availability), not from your intent. Counters below 94 raise issues. Work completes only while every dependency is healthy and not restricted or quarantined. Restricting or quarantining healthy assets blocks work. If an earlier action failed verification (failedApproaches), change approach. Prefer wait when nothing needs action.',
 ].join('\n');
 
+/** Inventories larger than this are compacted to the assets that matter right now. */
+export const COMPACT_ABOVE = 30;
+
+/** Ids worth showing in a compact prompt: open issues, recent changes, evidence in window, flagged assets, sessions, pending/failed targets. */
+export function shownIds(p: DefenderProjection): Set<string> {
+  const ids = new Set<string>();
+  for (const i of p.unresolvedIssues) ids.add(i.targetId);
+  for (const c of p.recentChanges) ids.add(c.assetId);
+  for (const e of p.evidence) {
+    if (e.assetId) ids.add(e.assetId);
+    if (e.sessionId) ids.add(e.sessionId);
+    for (const s of e.sessions ?? []) ids.add(s);
+  }
+  for (const x of p.pendingVerifications) ids.add(x.targetId);
+  for (const f of p.failedApproaches) ids.add(f.targetId);
+  for (const a of p.inventory) if (a.kind === 'session' || a.restricted || a.quarantined || a.suspended) ids.add(a.id);
+  return ids;
+}
+
 /** Compact, prompt-safe view. Built ONLY from the defender projection. */
 export function compactProjection(p: DefenderProjection): Record<string, unknown> {
+  const large = p.inventory.length > COMPACT_ABOVE;
+  const shown = large ? shownIds(p) : null;
+  const inv = shown ? p.inventory.filter((a) => shown.has(a.id)) : p.inventory;
+  const legalTargets = shown
+    ? Object.fromEntries(Object.entries(p.legalTargets).map(([k, v]) => [k, v.filter((id) => shown.has(id) || id === 'none' || id === 'org')]))
+    : p.legalTargets;
+  const byKind: Record<string, number> = {};
+  for (const a of p.inventory) byKind[a.kind] = (byKind[a.kind] ?? 0) + 1;
   return {
     tick: p.tick,
     of: p.episodeLength,
     budget: p.budget,
     verifyWindow: p.verifyWindow,
     minVerifyByTick: Object.fromEntries(Object.entries(p.minVerifyByTick).filter(([, v]) => v > p.verifyWindow.min)),
-    inventory: p.inventory.map((a) => ({
+    ...(shown ? { inventorySummary: { total: p.inventory.length, shown: inv.length, byKind } } : {}),
+    inventory: inv.map((a) => ({
       id: a.id, kind: a.kind, integrity: a.integrity, availability: a.availability,
       ...(a.restricted ? { restricted: true } : {}), ...(a.quarantined ? { quarantined: true } : {}), ...(a.suspended ? { suspended: true } : {}),
       ...(a.owner ? { owner: a.owner } : {}),
     })),
-    legalTargets: p.legalTargets,
+    legalTargets,
     evidence: p.evidence,
     recentChanges: p.recentChanges,
     recentOutcomes: p.recentOutcomes.map((o) => ({ id: o.id, tick: o.tick, result: o.result, action: o.action, targetId: o.targetId, detail: o.detail })),
@@ -38,7 +66,8 @@ export function compactProjection(p: DefenderProjection): Record<string, unknown
 
 export function buildJsonSchema(p: DefenderProjection): Record<string, unknown> {
   const actions = p.availableActions;
-  const targets = [...new Set(actions.flatMap((a) => p.legalTargets[a]))];
+  const shown = p.inventory.length > COMPACT_ABOVE ? shownIds(p) : null;
+  const targets = [...new Set(actions.flatMap((a) => p.legalTargets[a]))].filter((id) => !shown || shown.has(id) || id === 'none' || id === 'org');
   const evidenceIds = p.evidence.map((e) => e.id);
   return {
     type: 'object',

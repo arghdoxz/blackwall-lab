@@ -1,0 +1,113 @@
+import { z } from 'zod';
+import { LEGACY_SCHEMA, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, RECORD_SCHEMA, canonicalJson, lastRecordedTick, migrateRecord, orgHash, replayRecord, resolveOrg, type RunRecord } from '@blackwall/core';
+
+export class ImportError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+const orgSource = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('curated'), id: z.string().min(1).max(64) }),
+  z.strictObject({ kind: z.literal('generated'), seed: z.number().int().min(0).max(4294967295), size: z.number().int().min(ORG_MIN_SIZE).max(ORG_MAX_SIZE), template: z.enum(ORG_TEMPLATES) }),
+]);
+/** Imported records are replayed on the server: cap the work (the org size is capped by the org schema). */
+export const MAX_IMPORT_EPISODE = 200;
+const str = z.string().max(400);
+const decisionRecord = z.strictObject({
+  tick: z.number().int().min(0).max(100000), revision: z.number().int().min(0).max(100000), origin: str,
+  status: z.enum(['accepted', 'rejected', 'missed', 'cancelled']),
+  candidate: z.unknown().optional(), reason: z.string().max(2000).optional(),
+  latencyMs: z.number().min(0), attempts: z.number().int().min(0),
+  usage: z.unknown().optional(), estimatedPromptTokens: z.number().optional(),
+  sanitizedRequest: z.unknown().optional(), sanitizedResponse: z.unknown().optional(), reportedModel: str.optional(),
+});
+const event = z.strictObject({ seq: z.number().int().min(0), tick: z.number().int().min(0), type: str, origin: str.optional(), data: z.record(z.string(), z.unknown()) });
+
+export const recordSchema = z.strictObject({
+  schema: z.literal(RECORD_SCHEMA),
+  runId: z.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/),
+  seed: z.number().int().min(0).max(4294967295),
+  scenarioId: str,
+  versions: z.strictObject({ engineVersion: str, rulesVersion: str, promptVersion: str.optional() }),
+  config: z.strictObject({
+    episodeLength: z.number().int().min(1).max(MAX_IMPORT_EPISODE), actionBudget: z.number().int().min(0).max(1000),
+    incidentAtTick: z.number().int().min(0).max(1000).nullable(), org: orgSource,
+  }),
+  orgHash: z.string().min(8).max(128),
+  legacy: z.boolean().optional(),
+  deciderFromTick: z.number().int().min(0).max(1000).optional(),
+  defender: z.strictObject({ kind: str, origin: str, source: str }),
+  rngStreams: z.array(z.strictObject({ name: str, seed: z.number() })).max(16),
+  events: z.array(event).max(2_000_000),
+  decisions: z.array(decisionRecord).max(100000),
+  metrics: z.record(z.string(), z.unknown()),
+  status: z.enum(['ready', 'running', 'complete', 'stopped']),
+  finalStateHash: z.string().min(8).max(128),
+  tickHashes: z.record(z.string().regex(/^\d+$/), z.string().min(8).max(128)).optional(),
+  lineage: z.strictObject({ parentRunId: str, parentRecordHash: str.optional(), branchTick: z.number().int().min(0), parentHashAtTick: z.string().max(128) }).optional(),
+});
+
+/**
+ * Validate an untrusted record end to end. Nothing is stored here; the caller stores the returned record only on success.
+ * Order: JSON shape/schema -> org resolves and hashes -> full replay reproduces the recorded state hash (no provider is called).
+ */
+export async function validateImport(raw: unknown): Promise<{ record: RunRecord; tick: number }> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ImportError('not_a_record', 'body must be a JSON object');
+  const schema = (raw as Record<string, unknown>).schema;
+  if (schema !== RECORD_SCHEMA && schema !== LEGACY_SCHEMA) throw new ImportError('wrong_schema', `schema must be ${RECORD_SCHEMA} (or ${LEGACY_SCHEMA})`);
+  let candidate: unknown = raw;
+  if (schema === LEGACY_SCHEMA) {
+    // v1 has no org/orgHash: its strict shape is the v2 shape minus those fields. Migrate first, then validate strictly.
+    const r = raw as Record<string, unknown>;
+    if ('orgHash' in r || 'legacy' in r || 'tickHashes' in r || 'lineage' in r) throw new ImportError('invalid_record', 'unknown keys for a v1 record');
+    try {
+      const cfg = (r.config ?? {}) as Record<string, unknown>;
+      if ('org' in cfg) throw new Error('unknown key config.org');
+      candidate = migrateRecord(raw);
+    } catch (e) {
+      throw new ImportError('invalid_record', (e as Error).message);
+    }
+  }
+  const parsed = recordSchema.safeParse(candidate);
+  if (!parsed.success) {
+    throw new ImportError('invalid_record', parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ').slice(0, 400));
+  }
+  const record = parsed.data as unknown as RunRecord;
+  if (record.status === 'stopped') throw new ImportError('stopped_unsupported', 'stopped runs cannot be imported (a frozen world is not replayable)');
+  let org;
+  try {
+    org = resolveOrg(record.config.org);
+  } catch (e) {
+    throw new ImportError('bad_org', `organization config rejected: ${(e as Error).message}`.slice(0, 300));
+  }
+  if (!org) throw new ImportError('bad_org', 'unknown curated organization');
+  // The hash is recomputed from the organization the config describes (never trusted from the record).
+  if (orgHash(org) !== record.orgHash) throw new ImportError('org_hash_mismatch', 'orgHash does not match the organization the config describes');
+  const complete = record.status === 'complete';
+  const last = lastRecordedTick(record);
+  if (!complete && !record.legacy && record.tickHashes?.[last] === undefined) throw new ImportError('invalid_record', 'in-progress record needs tickHashes');
+  let res;
+  try {
+    res = await replayRecord(record, { org, yieldEvery: 5, ...(complete || record.legacy ? {} : { untilTick: last }) });
+  } catch (e) {
+    throw new ImportError('replay_failed', `replay failed: ${(e as Error).message}`.slice(0, 300));
+  }
+  if (!res.match) throw new ImportError('replay_mismatch', `replay does not reproduce the record: ${res.desync ?? 'state hash differs'}`);
+  if (!record.legacy) {
+    // Everything that replay can reproduce must be reproduced: nothing left over, and the replayed record equals the imported one.
+    if (res.leftover > 0) throw new ImportError('replay_mismatch', `${res.leftover} recorded decision(s) were never consumed by the replay`);
+    if (!record.tickHashes) throw new ImportError('invalid_record', 'record has no tickHashes');
+    const replayed = res.run.record();
+    const decisionKey = (d: RunRecord['decisions'][number]) => ({ tick: d.tick, revision: d.revision, status: d.status, origin: d.origin, candidate: d.candidate });
+    if (canonicalJson(replayed.decisions.map(decisionKey)) !== canonicalJson(record.decisions.map(decisionKey))) throw new ImportError('replay_mismatch', 'decisions do not match the replayed run');
+    if (canonicalJson(replayed.events) !== canonicalJson(record.events)) throw new ImportError('replay_mismatch', 'event log does not match the replayed run');
+    if (canonicalJson(replayed.tickHashes) !== canonicalJson(record.tickHashes)) throw new ImportError('replay_mismatch', 'tick hashes do not match the replayed run');
+    if (replayed.finalStateHash !== record.finalStateHash) throw new ImportError('replay_mismatch', 'finalStateHash does not match the replayed state');
+    if (canonicalJson(replayed.metrics) !== canonicalJson(record.metrics)) throw new ImportError('replay_mismatch', 'metrics do not match the replayed run');
+  }
+  // Telemetry (latency, usage, reported model, sanitized request/response) and defender.source cannot be verified by replay: the caller
+  // stores the save with provenance 'imported'. Lineage cannot be verified either (the parent is not available): it is dropped.
+  const { lineage: _lineage, ...kept } = record;
+  return { record: kept as RunRecord, tick: res.run.tick };
+}

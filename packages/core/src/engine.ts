@@ -7,7 +7,11 @@ import {
   type Evidence, type Expectation, type FailedApproach, type Issue, type IssueView, type JobInstance, type Metrics,
   type Origin, type Outcome, type SimEvent, type Decision,
 } from './types';
-import { ALERT_BELOW, HEALTHY, HIDDEN_CODENAME, JOBS, OBJECTIVE, SCENARIO_ID, STAFF, initialAssets } from './world';
+import { ALERT_BELOW, HEALTHY, HIDDEN_CODENAME, OBJECTIVE, SCENARIO_ID } from './world';
+import { assetsFromSpec } from './org/build';
+import { firstContactOrg } from './org/curated';
+import { onShiftAt, orgHash, type OrgSpec } from './org/types';
+import { topoOrder } from './org/validate';
 
 const EVIDENCE_WINDOW = 20;
 const VERIFY_MAX = 10;
@@ -26,8 +30,24 @@ interface Card {
   lastApplied: number;
 }
 
+export type DepStatus = 'ok' | 'flag' | 'degraded';
+const RANK: Record<DepStatus, number> = { ok: 0, flag: 1, degraded: 2 };
+const MAINTENANCE_AVAILABILITY = 70;
+
+export interface GraphNode {
+  id: string;
+  upstream: string[];
+  downstream: string[];
+  /** Effective status: worst of the asset's own status and everything it transitively depends on. */
+  status: DepStatus;
+  /** Asset id responsible for a non-ok status (itself or an upstream asset); null when ok. */
+  cause: string | null;
+}
+
 export interface EngineOptions {
   seed: number;
+  org?: OrgSpec;
+  runId?: string;
   episodeLength?: number;
   actionBudget?: number;
 }
@@ -57,8 +77,21 @@ export class Engine {
   frozen = false;
   events: SimEvent[] = [];
 
-  private assets: AssetState[] = initialAssets();
-  private streams: { background: Rng; stress: Rng };
+  readonly org: OrgSpec;
+  readonly orgHash: string;
+  private assets: AssetState[];
+  private byId = new Map<string, AssetState>();
+  private backupOf = new Map<string, string>();
+  private staffById = new Map<string, OrgSpec['staff'][number]>();
+  private jobsById = new Map<string, OrgSpec['jobs'][number]>();
+  private up = new Map<string, string[]>();
+  private down = new Map<string, string[]>();
+  private topo: string[] = [];
+  private closureMemo = new Map<string, string[]>();
+  private eff = new Map<string, { status: DepStatus; cause: string | null }>();
+  private traffic: Record<string, number> = {};
+  private tickCompleted: OrgSpec['jobs'] = [];
+  private streams: { background: Rng; stress: Rng; traffic: Rng };
   private instances: JobInstance[] = [];
   private counts = { completed: 0, dropped: 0, blocked: 0, lateCompleted: 0 };
   private incident: { begun: boolean; startTick: number | null } = { begun: false, startTick: null };
@@ -84,10 +117,23 @@ export class Engine {
 
   constructor(opts: EngineOptions) {
     this.seed = opts.seed;
-    this.runId = `run-${opts.seed}`;
+    this.runId = opts.runId ?? `run-${opts.seed}`;
+    this.org = opts.org ?? firstContactOrg();
+    this.orgHash = orgHash(this.org);
+    this.assets = assetsFromSpec(this.org);
+    for (const a of this.assets) this.byId.set(a.id, a);
+    for (const a of this.org.assets) if (a.backupId) this.backupOf.set(a.id, a.backupId);
+    for (const st of this.org.staff) this.staffById.set(st.id, st);
+    for (const j of this.org.jobs) this.jobsById.set(j.id, j);
+    for (const a of this.assets) { this.up.set(a.id, []); this.down.set(a.id, []); }
+    for (const e of this.org.edges) { this.up.get(e.from)!.push(e.to); this.down.get(e.to)!.push(e.from); }
+    const order = topoOrder(this.assets.map((a) => a.id), this.org.edges);
+    if (!order) throw new Error('org edges contain a cycle');
+    this.topo = order;
+    for (const a of this.assets) this.traffic[a.id] = 0;
     this.episodeLength = opts.episodeLength ?? 40;
     this.actionBudget = opts.actionBudget ?? 12;
-    this.streams = { background: new Rng(opts.seed, 'background'), stress: new Rng(opts.seed, 'stress') };
+    this.streams = { background: new Rng(opts.seed, 'background'), stress: new Rng(opts.seed, 'stress'), traffic: new Rng(opts.seed, 'traffic') };
   }
 
   get incidentStartTick(): number | null {
@@ -97,7 +143,7 @@ export class Engine {
     return this.tick >= this.episodeLength;
   }
   rngStreams(): RngStreamInfo[] {
-    return [this.streams.background.info, this.streams.stress.info];
+    return [this.streams.background.info, this.streams.stress.info, this.streams.traffic.info];
   }
   versions() {
     return { engineVersion: ENGINE_VERSION, rulesVersion: RULES_VERSION };
@@ -114,10 +160,11 @@ export class Engine {
     if (this.incident.begun || this.frozen) return false;
     const s = this.tick;
     this.incident = { begun: true, startTick: s };
+    const b = this.org.binding;
     this.cards = [
-      { id: 'integrity_loss', kind: 'stress', targetId: 'file-svc', carrierId: 'sess-07', counter: 'integrity', startTick: s, applied: 0, lastApplied: -1 },
-      { id: 'benign_load_spike', kind: 'benign', targetId: 'ws-ops-1', counter: 'availability', startTick: s + 3, applied: 0, lastApplied: -1 },
-      { id: 'identity_anomaly', kind: 'stress', targetId: 'id-core', carrierId: 'sess-12', counter: 'availability', startTick: s + 8, applied: 0, lastApplied: -1 },
+      { id: 'integrity_loss', kind: 'stress', targetId: b.primary.targetId, carrierId: b.primary.carrierId, counter: b.primary.counter, startTick: s, applied: 0, lastApplied: -1 },
+      { id: 'benign_load_spike', kind: 'benign', targetId: b.benign.targetId, counter: 'availability', startTick: s + 3, applied: 0, lastApplied: -1 },
+      { id: 'identity_anomaly', kind: 'stress', targetId: b.secondary.targetId, carrierId: b.secondary.carrierId, counter: b.secondary.counter, startTick: s + 8, applied: 0, lastApplied: -1 },
     ];
     this.revision++;
     this.log('incident_begun', { startTick: s });
@@ -143,9 +190,11 @@ export class Engine {
     this.log('tick', {});
 
     this.background();
+    this.maintenance();
     this.completeRestores();
     this.applyCards();
     this.processJobs();
+    this.updateTraffic();
     this.updateIssues();
     this.collectChanges();
     this.verify();
@@ -164,7 +213,7 @@ export class Engine {
 
   // ---------------------------------------------------------------- dynamics
   private asset(id: string): AssetState {
-    const a = this.assets.find((x) => x.id === id);
+    const a = this.byId.get(id);
     if (!a) throw new Error(`unknown asset ${id}`);
     return a;
   }
@@ -180,10 +229,10 @@ export class Engine {
   }
 
   private completeRestores(): void {
-    const backup = this.asset('backup-01');
     for (const a of this.assets) {
       if (a.restoreAt !== this.tick) continue;
       a.restoreAt = null;
+      const backup = this.asset(this.backupOf.get(a.id) ?? this.org.binding.backupDefaultId);
       const backupOk = backup.integrity >= HEALTHY && backup.availability >= HEALTHY && !backup.quarantined;
       if (backupOk) {
         a.integrity = 97;
@@ -228,20 +277,22 @@ export class Engine {
     const u1 = this.streams.background.int(0, 99);
     const u2 = this.streams.background.int(0, 99);
     const spike = this.cards.find((c) => c.kind === 'benign')!;
+    const decoy = this.org.binding.decoySessionId;
     // ordinary finance session touches the file service around the start of the file-service incident (at most twice)
     const f = this.decoys.file;
     if ((f === 0 && t >= s + 1 && (u1 < 35 || t >= s + 3)) || (f === 1 && t >= s + 5 && t <= s + 9 && u1 < 25)) {
       this.decoys.file++;
-      this.addEvidence({ kind: 'session_activity', sessionId: 'sess-12', assetId: 'file-svc' });
+      this.addEvidence({ kind: 'session_activity', sessionId: decoy, assetId: this.org.binding.primary.targetId });
     }
     // the same session touches the operations workstation during the benign load spike
     if (this.decoys.ops === 0 && t >= spike.startTick + 1 && (u2 < 50 || t >= spike.startTick + 3)) {
       this.decoys.ops++;
-      this.addEvidence({ kind: 'session_activity', sessionId: 'sess-12', assetId: 'ws-ops-1' });
+      this.addEvidence({ kind: 'session_activity', sessionId: decoy, assetId: this.org.binding.benign.targetId });
     }
   }
 
-  private depStatus(id: string): 'ok' | 'flag' | 'degraded' {
+  /** Own status of one asset (no dependency propagation). */
+  private depStatus(id: string): DepStatus {
     const a = this.asset(id);
     if (a.kind === 'session') return a.suspended ? 'flag' : 'ok';
     if (a.integrity < HEALTHY || a.availability < HEALTHY) return 'degraded';
@@ -249,19 +300,82 @@ export class Engine {
     return 'ok';
   }
 
+  /** Effective status = worst of own status and all transitive upstream deps (topological order, once per tick). */
+  private computeEffective(): void {
+    this.eff.clear();
+    for (const id of this.topo) {
+      const own = this.depStatus(id);
+      let status = own;
+      let cause: string | null = own === 'ok' ? null : id;
+      for (const u of this.up.get(id)!) {
+        const e = this.eff.get(u)!;
+        if (RANK[e.status] > RANK[status]) { status = e.status; cause = e.cause; }
+      }
+      this.eff.set(id, { status, cause });
+    }
+  }
+
+  private onShift(staffId: string): boolean {
+    const st = this.staffById.get(staffId);
+    return !st || onShiftAt(st.shift, this.tick);
+  }
+
+  /** Planned maintenance: availability is reduced for the window and restored afterwards (benign lookalike of an outage). */
+  private maintenance(): void {
+    for (const w of this.org.maintenance) {
+      const a = this.asset(w.assetId);
+      if (this.tick === w.start) {
+        a.availability = Math.min(a.availability, MAINTENANCE_AVAILABILITY);
+        this.addEvidence({ kind: 'maintenance_notice', assetId: a.id, until: w.end });
+      } else if (this.tick > w.start && this.tick < w.end) {
+        a.availability = Math.min(a.availability, MAINTENANCE_AVAILABILITY);
+      } else if (this.tick === w.end && a.availability === MAINTENANCE_AVAILABILITY) {
+        a.availability = 97;
+      }
+    }
+  }
+
+  private upstreamClosure(id: string): string[] {
+    let c = this.closureMemo.get(id);
+    if (!c) {
+      const seen = new Set<string>([id]);
+      const stack = [id];
+      while (stack.length) for (const u of this.up.get(stack.pop()!)!) if (!seen.has(u)) { seen.add(u); stack.push(u); }
+      c = [...seen];
+      this.closureMemo.set(id, c);
+    }
+    return c;
+  }
+
+  /** Requests per asset this tick: completed jobs touch their deps (and everything upstream) plus noise from the 'traffic' stream. */
+  private updateTraffic(): void {
+    const t: Record<string, number> = {};
+    for (const a of this.assets) t[a.id] = 0;
+    for (const j of this.tickCompleted) {
+      const hit = new Set<string>();
+      for (const d of j.deps) for (const x of this.upstreamClosure(d)) hit.add(x);
+      for (const x of hit) t[x]! += 2 + j.weight;
+    }
+    for (const a of this.assets) t[a.id]! += this.streams.traffic.int(0, 3); // always drawn, fixed order
+    this.traffic = t;
+  }
+
   private processJobs(): void {
-    for (const def of JOBS) {
-      if (this.tick >= def.offset && (this.tick - def.offset) % def.period === 0) {
+    this.computeEffective();
+    this.tickCompleted = [];
+    for (const def of this.org.jobs) {
+      if (this.tick >= def.offset && (this.tick - def.offset) % def.period === 0 && this.onShift(def.ownerId)) {
         this.instances.push({ id: `${def.id}#${this.tick}`, jobId: def.id, due: this.tick, status: 'pending', blocked: false });
       }
     }
     for (const inst of this.instances) {
       if (inst.status !== 'pending') continue;
-      const def = JOBS.find((j) => j.id === inst.jobId)!;
-      const bad = def.deps.map((d) => ({ d, s: this.depStatus(d) })).filter((x) => x.s !== 'ok');
+      const def = this.jobsById.get(inst.jobId)!;
+      const bad = def.deps.map((d) => ({ d, s: this.eff.get(d)!.status })).filter((x) => x.s !== 'ok');
       if (bad.length === 0) {
         inst.status = 'completed';
         this.counts.completed++;
+        this.tickCompleted.push(def);
         if (inst.blocked) this.counts.lateCompleted++;
         this.log('job_completed', { jobId: inst.jobId, due: inst.due });
         continue;
@@ -440,7 +554,7 @@ export class Engine {
 
     this.budgetUsed += cost;
     this.revision++;
-    const target = this.assets.find((a) => a.id === d.targetId);
+    const target = this.byId.get(d.targetId);
     const flag = (what: string, from: boolean, to: boolean) => this.changes.push({ tick: this.tick, assetId: d.targetId, what, from, to });
     if (d.action === 'wait') this.acc.waits++;
     else this.acc.accepted++;
@@ -486,7 +600,7 @@ export class Engine {
 
   private verificationScope(d: Decision): Expectation['scope'] {
     const ids = new Set<string>();
-    const t = this.assets.find((a) => a.id === d.targetId);
+    const t = this.byId.get(d.targetId);
     if (t && t.kind !== 'session') ids.add(t.id);
     for (const eid of d.evidenceIds) {
       const e = this.evidence.find((x) => x.id === eid);
@@ -543,7 +657,22 @@ export class Engine {
       failedApproaches: this.failed.slice(-8),
       pendingVerifications: this.expectations.map((x) => ({ action: x.action, targetId: x.targetId, verifyByTick: x.verifyByTick })),
       work: { completed: this.counts.completed, blocked: this.counts.blocked, dropped: this.counts.dropped },
+      traffic: { ...this.traffic },
     };
+  }
+
+  /** Observable dependency graph with current effective status and outage cause per asset (no hidden truth). */
+  graph(): GraphNode[] {
+    this.computeEffective();
+    return this.assets.map((a) => {
+      const e = this.eff.get(a.id)!;
+      return { id: a.id, upstream: [...this.up.get(a.id)!], downstream: [...this.down.get(a.id)!], status: e.status, cause: e.cause };
+    });
+  }
+
+  /** TEST-ONLY hook: force a counter value (used by dependency/restore tests; never called by runs). */
+  __testSetCounter(id: string, counter: Counter, value: number): void {
+    this.asset(id)[counter] = clamp(value);
   }
 
   /** Observer / spectator view: full ground truth. Never feed this to a defender. */
@@ -555,7 +684,14 @@ export class Engine {
         cards: this.cards.map((c) => ({ ...c })),
         carrierTruth: this.cards.filter((c) => c.kind === 'stress').map((c) => ({ carrier: c.carrierId, target: c.targetId })),
       },
-      assets: this.assets.map((a) => ({ ...a })), staff: STAFF, jobs: this.instances.map((i) => ({ ...i })),
+      org: {
+        id: this.org.id, name: this.org.name, kind: this.org.kind, template: this.org.template, source: this.org.source, orgHash: this.orgHash,
+        counts: { assets: this.org.assets.length, staff: this.org.staff.length, jobs: this.org.jobs.length, edges: this.org.edges.length, departments: this.org.departments.length },
+        maintenance: this.org.maintenance.map((m) => ({ ...m })),
+        binding: JSON.parse(JSON.stringify(this.org.binding)) as OrgSpec['binding'],
+      },
+      traffic: { ...this.traffic },
+      assets: this.assets.map((a) => ({ ...a })), staff: this.org.staff.map(({ id, name, role }) => ({ id, name, role })), jobs: this.instances.map((i) => ({ ...i })),
       evidence: [...this.evidence], outcomes: [...this.outcomes], expectations: [...this.expectations],
       issues: [...this.issues.values()], metrics: this.metrics(),
     };
@@ -583,7 +719,8 @@ export class Engine {
       assets: this.assets, instances: this.instances, counts: this.counts, cards: this.cards,
       evidence: this.evidence, outcomes: this.outcomes, expectations: this.expectations, failed: this.failed,
       issues: [...this.issues.values()], budgetUsed: this.budgetUsed, acc: this.acc, decoys: this.decoys,
-      rng: { background: this.streams.background.state(), stress: this.streams.stress.state() },
+      traffic: this.traffic, orgHash: this.orgHash,
+      rng: { background: this.streams.background.state(), stress: this.streams.stress.state(), traffic: this.streams.traffic.state() },
     });
   }
 }

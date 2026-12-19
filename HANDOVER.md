@@ -1,78 +1,97 @@
 # Current project state
 
-**Phase 01: complete, with the gate passed on live Basalt. Next phase: 02, Living organization.** The evidence is in docs/verification.md.
+**Phase 02, Living organization, is complete and its gate passed: normal activity is visible before Begin Incident (unit test and browser). The next phase is 03.** The evidence is in docs/verification.md.
 
 | Phase | Status |
 |---|---|
-| 01 Discovery and first playable model loop | done. Live gate passed 2026-12-19 (seed 42/43 compare with real Basalt decisions) |
-| 02–08 | not started |
+| 01 Discovery and first playable model loop | Done. The live gate passed on 2026-12-19. |
+| 02 Living organization | Done. The gate passed on 2026-12-19: 139 tests, a live Basalt run on a generated org, and the fixture enabled on Node 26. |
+| 03–08 | Not started. |
 
-## Architecture (npm workspaces, TypeScript, run via tsx; no compile step except the web UI)
+## Environment change (Phase 02)
+- **Node:** upgraded with the user's authorisation from 24.12.0 to **26.15.1** (`winget install OpenJS.NodeJS.LTS`), with npm 11.21.3. This was needed for `--permission` network denial (`--allow-net`) in the isolation fixture.
+- **START-LAB minimum:** still Node ≥22. On an older Node the fixture reports itself as blocked or unsupported, and the rest of the lab works.
+- **npm warning:** npm 11.21 warns that esbuild's postinstall is not covered by `allowScripts`. The warning is harmless; tests and build pass.
+
+## Architecture (npm workspaces, TypeScript, run via tsx)
 ```
-packages/core       pure deterministic engine (no I/O, no Date.now/Math.random)
-  types.ts          contracts: DefenderProjection, Decision, Envelope, SimEvent, Metrics, versions
-  world.ts          First Contact world: ~12 fictional assets, sess-07/sess-12, staff jobs + deps
-  rng.ts            seeded named streams (background, stress)
-  engine.ts         tick advance, stress cards, decoy session activity, verification, metrics, projection
-  decision.ts       strict zod schema + validator (legal ids, visible evidence, budget, run/tick/revision, min verify tick)
-  policies.ts       none / playbook / adaptive deciders
-  run.ts            async Run controller: step, runToEnd, beginIncident, stop (abort + freeze), retryDecision, record()
-  replay.ts         replays a RunRecord from recorded decisions (incl. retries), compares state hash
-packages/providers  OpenAI-compatible adapter (Basalt preset), prompt builder (projection only), config loader
-                    (loopback-only), listModels, providerTest, in-process mock server (MOCK label)
-apps/cli            npx blackwall run|compare|replay|provider-test
-apps/server         node:http on 127.0.0.1; session token in index meta → x-blackwall-session header;
-                    Host/Origin checks; strict zod bodies; global inference mutex; per-tick snapshots; serves apps/web/dist
-apps/web            React/Vite minimal console (setup, provider test, controls, defender/observer toggle,
-                    timeline with before/after, job counts, compare table)
-START-LAB.bat       Node ≥22 check → npm ci if needed → build if needed → start server → open browser
-config/             local.example.json (committed); local.json (ignored) for overrides
-runs/               saved run records (ignored)
+packages/core
+  org/              OrgSpec types, curated First Contact, seeded generator (12/50/200 presets, custom 12–1000,
+                    templates finance|healthcare-admin|manufacturing|software), validateOrg (zod + DAG/refs), orgHash
+  world.ts          resolves an OrgSpec into world state; First Contact default
+  engine.ts         0.2.0: generic org; dependency-outage propagation (topological); cyclic staff shifts
+                    (SHIFT_DAY=40); maintenance windows (maintenance_notice evidence); per-asset traffic (rng 'traffic')
+  run.ts            tickHashes, handoff, deferIncident/beginScheduledIncident, canRetry getter, deciderFromTick
+  replay.ts         replayRecord(record,{untilTick}); modes state-hash (v2) / legacy-event-match (migrated v1)
+  branch.ts         branchRun(parent, atTick, decider): verified prefix replay, own runId (-b<8hex>), lineage
+packages/providers  prompt/3: compacts inventory above 30 assets; First Contact payload identical to prompt/2
+apps/server
+  store.ts          node:sqlite at data/blackwall.sqlite (BLACKWALL_DATA_DIR overrides); migrations 1 saves, 2 provenance
+  importer.ts       zod v1/v2 record import, 8 MiB cap, full replay verification; labelled "imported (unverified telemetry)"
+  fixture/          disposable child (node --permission, no net/fs-write/child/worker/eval, empty env, zod IPC);
+                    isolation probe gates the routines (seed/read/write/deny/restore/continuity)
+apps/cli            blackwall run|compare|replay|provider-test|org|fixture
+apps/web            Org picker + preview, Organization panel (departments, staff on shift, jobs, assets by kind,
+                    traffic, dependency trace), activity feed, Saves panel (save/load/branch/export/import), fixture panel
+tools/bench-org.ts  size/time/prompt benchmark
 ```
 
 **Key contracts**
-- A decision is `{action, targetId, evidenceIds[], expectedEffect, verifyByTick, explanation?}` inside an envelope `{runId, tick, revision}`.
-- Actions: wait, inspect, restrict, quarantine, suspend, restore, release, request_review.
-- `projection.minVerifyByTick` gives the earliest allowed verification tick per action; restore needs tick+2.
-- The record schema is `blackwall.run/1`. Versions are engine 0.1.1, rules/2, prompt/2. Bump them whenever simulation or prompt behaviour changes.
-- Origins are `rules:playbook`, `rules:adaptive`, `model:<id>`, `harness` and `replay`. A failed inference becomes a `missed_decision` event; there is no rule fallback.
-- The defender API view omits ground-truth-derived metrics. The observer view and `/api/runs/:id/record` carry the full truth and are for the human operator only.
+- The record schema is `blackwall.run/2`. It adds `config.org`, `orgHash`, `lineage`, `tickHashes`, `deciderFromTick` and `provenance`. v1 records migrate on load.
+- Versions are engine 0.2.0, rules/2 and prompt/3.
+- The incident binding (carrier, decoy and targets) is chosen by the generator's RNG. It is hidden from the defender projection, the prompt and the defender API view, and only the observer sees it.
+- Snapshots: the view returns the latest one plus `snapshotTicks`. Older ones come from `GET /api/runs/:id/snapshot?tick=N&view=defender|observer`.
+- Server routes:
+  - `POST /api/runs` (takes `org`)
+  - `GET /api/orgs/preview`
+  - `POST /api/runs/:id/save`
+  - `GET /api/saves` (lists at most 200; the quota is 500)
+  - `POST /api/saves/:id/load`
+  - `POST /api/runs/:id/branch`
+  - `GET /api/runs/:id/export` (returns 409 `run_busy` while inference runs)
+  - `POST /api/import`
+  - `GET /api/fixture/status`
+  - `POST /api/fixture/run` (returns 409 `isolation_unavailable` when the probe fails)
 
 ## Commands
-- Setup and run: `START-LAB.bat` (double-click), or `npm ci`, then `npm run build`, then `npm start` (http://127.0.0.1:5317/).
-- Smoke test: `npm test` (49 tests), then `npx blackwall provider-test`, then `npx blackwall compare --seed 42 --defenders none,playbook,adaptive,model`.
-- Without Basalt: `npx blackwall compare --seed 42 --defenders none,playbook,adaptive`, and `npx blackwall run --seed 42 --defender model --mock-provider` (labelled MOCK).
-- Replay: `npx blackwall replay runs/<file>.json`.
-- Shutdown: Ctrl+C in the server window, answering N to "Terminate batch job".
-- Full details are in RUNBOOK.md.
+- **Setup and start:** `START-LAB.bat`. Without it, run `npm ci`, then `npm run build`, then `npm start` (http://127.0.0.1:5317/).
+- **Tests:** `npm test` (139 tests) and `npm run build`. The build includes the typecheck.
+- **Org:** `npx blackwall org --seed 7 --size 50 --template finance`.
+- **Run:**
+  - `npx blackwall run --seed 42 --defender adaptive --org generated --org-seed 3 --size 50 --template finance`
+  - `compare` takes the same org flags.
+- **Replay:** `npx blackwall replay runs/<file>.json [--until-tick N]`.
+- **Fixture:** `npx blackwall fixture`. Exit code 0 means passed, 2 blocked, 1 failed.
+- **Benchmark:** `npx tsx tools/bench-org.ts`.
+- RUNBOOK.md has the full details.
 
 ## Basalt
-- The read-only check was done in Phase 01. Basalt is the user-launched `C:\Programming\Basalt-Ada\run-basalt-qwen4.bat` (0.7.3). It serves OpenAI-compatible `http://127.0.0.1:8080/v1` with model `qwen4-35b-a3b-ud-iq2_xs`, one slot and no auth.
-- These defaults are in `config/local.example.json`. Put personal overrides only in the ignored `config/local.json`.
-- Requests send `reasoning_effort:"none"`, `response_format` json_schema, `max_tokens` 200 and temperature 0.2.
-- Measured: about 3.4–7 s per decision, about 2.2–2.5k prompt tokens, about 100 completion tokens.
+- The check was read-only, done in Phase 01. Basalt serves `http://127.0.0.1:8080/v1` with model `qwen4-35b-a3b-ud-iq2_xs`, a single slot and no auth.
+- **Phase 02 generated-org runs (50 assets):** 3.7 s p50 / 4.8 s p95 per decision, with a maximum prompt of about 2.2k tokens.
 
-## Known limitations / changed assumptions
-- **Model results:** live model runs are not deterministic (temperature 0.2), while replay is exact. With N=1 per seed there are no benchmark claims yet; that is Phase 07. On engine 0.1.1 the model beats none and playbook but trails adaptive rules.
-- **Superseded result:** the engine 0.1.0 live result (model ahead of adaptive) is invalid because evidence identified the carrier. Decoys were added in 0.1.1.
-- **Runtime scope:** turn mode only, so there is no real-time deadline mode yet. Runs live in server memory (max 40) and exports are JSON in `runs/`. SQLite persistence, save/load and branching are Phase 02.
-- **Scenario and providers:** there is only one scenario (First Contact) and only a minimal UI (no graph, no 3D). Opponents are scripted cards, with adaptive opponents in Phase 03. There is one provider kind (OpenAI-compatible, loopback only); cloud adapters are Phase 04.
-- **Untested:** the UI was browser-tested before the review fixes but not re-driven after them; the server tests cover the changed paths. START-LAB's automatic browser opening is untested (only `--no-open` was tested).
-- **Ctrl+C:** in the .bat this triggers cmd's "Terminate batch job" prompt.
-- **Retries:** network errors and timeouts are not retried; only invalid content gets one retry.
-- **AGENTS.md:** this file (Codex instructions) appeared during the session. CHECKPOINT.md is maintained per its convention.
+## Known limitations
+- **Model performance:** live model runs are not deterministic (temperature 0.2), and N=1 per configuration, so there are no benchmark claims yet; that comes in Phase 07. The model beats none and playbook, but trails the adaptive rules.
+- **Imported records:** they are replay-verified, but their telemetry (latency, tokens, source labels) cannot be authenticated. That is why they are labelled "imported (unverified telemetry)" and their lineage is dropped.
+- **Fixture on Windows:** Windows injects base env vars (USERNAME, USERPROFILE and others) into the child, even with `env:{}`. They are allowlisted and only the key names are reported.
+- **Maintenance feed:** `maintenance_notice` events in the event log don't carry the window end. The feed shows "planned window started", and adding the end would change event hashes.
+- **Still to come:**
+  - There is no 2D or 3D graph view; that is Phase 05.
+  - Opponents are still scripted cards; adaptive opponents come in Phase 03.
+  - Only turn mode exists.
+  - Only loopback OpenAI-compatible providers are supported.
+- **Org size:** at 1000 assets the view is about 829 KB, and a 40-tick run takes about 0.2–0.3 s. ORG_MAX_SIZE is 1000.
+- **Launcher:**
+  - Pressing Ctrl+C in the .bat triggers cmd's "Terminate batch job" prompt.
+  - START-LAB auto-open was exercised (the server ran with `BLACKWALL_OPEN=1` and served the UI), but the default-browser window itself was not observed by automation.
 
 ## Version control
-- There is a local Git repository on `main` with no remote. Every phase or prompt session ends with a verified commit (pre-authorized), after all stale docs are updated. Never push or run destructive operations. The workflow is in docs/version-control.md.
-- Commit only verified milestones, then tag passed gates `phase-NN-verified`.
-- Commit naming and message format are defined in docs/version-control.md under "Commit convention" (the single authority), enforced by `.githooks/commit-msg` with the template `.gitmessage`. Activate them with `npm run git:setup` (repo-local config). The test count is now 49 (4 files, including `tools/test`).
-- Check `git log --oneline --decorate` for the current checkpoints.
+- The repository is local Git on `main` with no remote. Every session ends with a verified commit. Passed gates are tagged `phase-NN-verified`.
+- The commit convention is in docs/version-control.md. Run `npm run git:setup` once per clone.
 
 ## Next exact task
-Start Phase 02 in a fresh Plan Mode session with prompts/02.txt. Its first items:
-- The seeded organization generator (12/50/200 presets).
-- Persistent state via `node:sqlite` (check compatibility on Node 24.12; document any substitution).
-- Save/load and snapshot branching built on `Run.record()` and `replayRecord`.
-- Keep First Contact seed 42 as a curated preset, so its replay and the Phase 01 tests stay green.
+Start Phase 03 in a fresh Plan Mode session with prompts/03.txt. Read brief/PHASES.md §03 first. Keep these green:
+- The First Contact compare: 28/25/68 completed for none/playbook/adaptive at seed 42.
+- The legacy v1 fixture replays.
+- `npx blackwall fixture`.
 
 No approvals are pending. No paid or cloud traffic has been used.

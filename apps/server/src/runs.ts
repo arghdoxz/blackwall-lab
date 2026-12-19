@@ -2,14 +2,17 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  Run, createPolicyDecider,
-  type Decider, type DecisionRecord, type DecisionResult, type DefenderProjection, type Metrics, type RunRecord, type SimEvent,
+  Run, BranchError, onShiftAt, branchRun, createPolicyDecider, firstContactOrg, replayRecord, resolveOrg,
+  type Decider, type OrgSpec, type DecisionRecord, type DecisionResult, type DefenderProjection, type Metrics, type RunRecord, type SimEvent,
 } from '@blackwall/core';
 import { OpenAICompatibleProvider, type ProviderConfig } from '@blackwall/providers';
 import { Mutex } from './mutex';
+import { QuotaError, type Store } from './store';
 
 export type DefenderKind = 'none' | 'playbook' | 'adaptive' | 'model';
-export type Source = 'rules' | 'live' | 'mock';
+export type Source = 'rules' | 'live' | 'mock' | 'imported';
+export type Provenance = 'local' | 'imported';
+export const IMPORTED_LABEL = 'imported (unverified telemetry)';
 export type Activity = 'idle' | 'step' | 'run' | 'retry';
 
 /** Wraps a decider: tracks "in flight" state and (optionally) serializes inference through a global mutex. */
@@ -49,6 +52,42 @@ export interface Snapshot {
   assets: { id: string; label: string; kind: string; integrity: number; availability: number; restricted: boolean; quarantined: boolean; suspended: boolean }[];
   work: { completed: number; blocked: number; dropped: number };
   budgetRemaining: number;
+  traffic: Record<string, number>;
+  /** Observer-only: state hash after this tick completed. Never present in defender snapshots. */
+  stateHash?: string;
+}
+
+export class RunError extends Error {
+  constructor(readonly status: number, readonly code: string, message?: string) {
+    super(message ?? code);
+  }
+}
+
+/** Per-tick snapshots from a run's current state (defender = projection; observer = spectator ground truth). */
+export function takeSnapshots(run: Run): { def: Snapshot; obs: Snapshot } {
+  const p = run.projection();
+  const def: Snapshot = {
+    tick: p.tick,
+    assets: p.inventory.map((a) => ({ id: a.id, label: a.label, kind: a.kind, integrity: a.integrity, availability: a.availability, restricted: a.restricted, quarantined: a.quarantined, suspended: a.suspended })),
+    work: { ...p.work }, budgetRemaining: p.budget.remaining, traffic: { ...p.traffic },
+  };
+  const s = run.spectatorView();
+  const h = run.hashAt(s.tick);
+  const obs: Snapshot = {
+    tick: s.tick,
+    assets: s.assets.map((a) => ({ id: a.id, label: a.label, kind: a.kind, integrity: a.integrity, availability: a.availability, restricted: a.restricted, quarantined: a.quarantined, suspended: a.suspended })),
+    work: { completed: s.metrics.jobs.completed, blocked: s.metrics.jobs.blocked, dropped: s.metrics.jobs.dropped }, budgetRemaining: p.budget.remaining,
+    traffic: { ...s.traffic }, ...(h ? { stateHash: h } : {}),
+  };
+  return { def, obs };
+}
+
+export interface SnapshotSet { def: Map<number, Snapshot>; obs: Map<number, Snapshot> }
+export const newSnapshotSet = (): SnapshotSet => ({ def: new Map(), obs: new Map() });
+export function collectSnapshots(set: SnapshotSet, run: Run): void {
+  const { def, obs } = takeSnapshots(run);
+  set.def.set(def.tick, def);
+  set.obs.set(obs.tick, obs);
 }
 
 const DECISION_EVENT: Record<string, DecisionRecord['status']> = {
@@ -71,30 +110,42 @@ export class ManagedRun {
   completedAt: number | null = null;
   private defSnaps = new Map<number, Snapshot>();
   private obsSnaps = new Map<number, Snapshot>();
+  readonly org: OrgSpec;
+  branches = 0;
+  /** Manager id of the run this one was branched from, or the save id it was loaded from. */
+  readonly parentId: string | null;
+  readonly loadedFrom: string | null;
+  /** 'imported' when the run (or its prefix) came from an imported record: its telemetry and source were not produced here. */
+  readonly provenance: Provenance;
 
   constructor(
     readonly id: string, readonly seed: number, readonly defender: DefenderKind, readonly source: Source,
     decider: Decider | null, lock: Mutex | null,
+    extra: { org?: OrgSpec; run?: Run; snaps?: SnapshotSet; parentId?: string; loadedFrom?: string; provenance?: Provenance } = {},
   ) {
     this.tracked = decider ? new TrackedDecider(decider, lock) : null;
-    this.run = new Run({ seed, decider: this.tracked, incidentAt: null, defenderKind: defender });
+    if (extra.run) {
+      this.run = extra.run;
+      this.run.handoff(this.tracked, defender);
+    } else {
+      this.run = new Run({ seed, ...(extra.org ? { org: extra.org } : {}), decider: this.tracked, incidentAt: null, defenderKind: defender });
+    }
+    this.org = this.run.engine.org;
+    this.parentId = extra.parentId ?? null;
+    this.loadedFrom = extra.loadedFrom ?? null;
+    this.provenance = extra.provenance ?? 'local';
+    if (extra.snaps) {
+      this.defSnaps = extra.snaps.def;
+      this.obsSnaps = extra.snaps.obs;
+    }
     this.snapshot();
   }
 
   /** Record per-tick snapshots (defender = from projection; observer = from spectator ground truth). */
   snapshot(): void {
-    const p = this.run.projection();
-    this.defSnaps.set(p.tick, {
-      tick: p.tick,
-      assets: p.inventory.map((a) => ({ id: a.id, label: a.label, kind: a.kind, integrity: a.integrity, availability: a.availability, restricted: a.restricted, quarantined: a.quarantined, suspended: a.suspended })),
-      work: { ...p.work }, budgetRemaining: p.budget.remaining,
-    });
-    const s = this.run.spectatorView();
-    this.obsSnaps.set(s.tick, {
-      tick: s.tick,
-      assets: s.assets.map((a) => ({ id: a.id, label: a.label, kind: a.kind, integrity: a.integrity, availability: a.availability, restricted: a.restricted, quarantined: a.quarantined, suspended: a.suspended })),
-      work: { completed: s.metrics.jobs.completed, blocked: s.metrics.jobs.blocked, dropped: s.metrics.jobs.dropped }, budgetRemaining: p.budget.remaining,
-    });
+    const { def, obs } = takeSnapshots(this.run);
+    this.defSnaps.set(def.tick, def);
+    this.obsSnaps.set(obs.tick, obs);
   }
 
   get busy(): boolean {
@@ -148,8 +199,21 @@ export class ManagedRun {
     return this.run.record();
   }
 
+  /** What the UI may call this run's source: imported runs are never presented as live. */
+  get shownSource(): Source {
+    return this.provenance === 'imported' ? 'imported' : this.source;
+  }
+  snapshotTicks(): number[] {
+    return [...this.defSnaps.keys()].sort((a, b) => a - b);
+  }
+  /** One stored snapshot (observer snapshots carry the state hash and exist only in the observer view). */
+  snapshotAt(view: 'defender' | 'observer', tick: number): Snapshot | undefined {
+    return (view === 'observer' ? this.obsSnaps : this.defSnaps).get(tick);
+  }
+
   originLabel(): string {
     const o = this.tracked?.origin ?? 'rules:none';
+    if (this.provenance === 'imported') return `${o} (${IMPORTED_LABEL})`;
     return this.source === 'mock' ? `${o} (MOCK)` : this.source === 'live' ? `${o} (live)` : o;
   }
 
@@ -172,10 +236,48 @@ export class ManagedRun {
     return out;
   }
 
+  /** Organization summary. Never includes the incident binding (that is observer-only and sent separately). */
+  orgSummary(view: 'defender' | 'observer') {
+    const e = this.run.engine;
+    const org = this.org;
+    const tick = e.tick;
+    const completed = new Set<string>();
+    const blocked = new Set<string>();
+    for (let i = e.events.length - 1; i >= 0 && e.events[i]!.tick >= tick; i--) {
+      const ev = e.events[i]!;
+      if (ev.type === 'job_completed') completed.add(String(ev.data.jobId));
+      else if (ev.type === 'job_blocked') blocked.add(String(ev.data.jobId));
+    }
+    // The curated scenario's name and id are hidden from the defender view (they name the scenario).
+    const curated = org.kind === 'curated';
+    const hideName = view === 'defender' && curated;
+    return {
+      name: hideName ? 'Curated organization' : org.name,
+      kind: org.kind,
+      source: hideName ? { kind: 'curated' } : org.source,
+      template: hideName ? 'curated' : org.template,
+      orgHash: e.orgHash,
+      departments: org.departments.map((d) => ({ id: d.id, name: d.name })),
+      staff: org.staff.map((st) => ({ id: st.id, name: st.name, role: st.role, deptId: st.deptId, shift: { ...st.shift }, onShift: onShiftAt(st.shift, tick) })),
+      jobs: org.jobs.map((j) => ({
+        id: j.id, name: j.name, ownerId: j.ownerId, deps: [...j.deps], period: j.period, offset: j.offset, slack: j.slack, weight: j.weight,
+        due: tick >= j.offset && (tick - j.offset) % j.period === 0, completed: completed.has(j.id), blocked: blocked.has(j.id),
+      })),
+      counts: { departments: org.departments.length, staff: org.staff.length, assets: org.assets.length, jobs: org.jobs.length, edges: org.edges.length },
+      ...(view === 'observer' ? { maintenance: org.maintenance.map((m) => ({ ...m })) } : {}),
+    };
+  }
+
+  private latestSnapshots(view: 'defender' | 'observer'): Snapshot[] {
+    const ticks = this.snapshotTicks();
+    const t = ticks[ticks.length - 1];
+    const s = t === undefined ? undefined : this.snapshotAt(view, t);
+    return s ? [s] : [];
+  }
+
   view(view: 'defender' | 'observer') {
     const rec = this.record();
     const last = [...rec.decisions].reverse().find((d) => d.status === 'accepted' || d.status === 'rejected' || d.status === 'missed');
-    const lastMissed = rec.decisions[rec.decisions.length - 1]?.status === 'missed';
     // Defender view: only observable counts. Metrics derived from hidden truth (false positives, compromise, containment timing, state hash) are observer-only.
     const m = rec.metrics;
     const metrics: Partial<Metrics> = view === 'observer' ? m : { jobs: m.jobs, decisions: m.decisions, verification: m.verification, adaptation: m.adaptation, disruptionJobTicks: m.disruptionJobTicks, budgetUsed: m.budgetUsed };
@@ -183,20 +285,27 @@ export class ManagedRun {
       id: this.id, seed: this.seed, view,
       status: this.run.status, tick: this.run.tick, episodeLength: rec.config.episodeLength,
       incidentStarted: this.run.incidentStarted,
-      defenderKind: this.defender, source: this.source, origin: this.tracked?.origin ?? 'rules:none', originLabel: this.originLabel(),
+      defenderKind: this.defender, source: this.shownSource, provenance: this.provenance, origin: this.tracked?.origin ?? 'rules:none', originLabel: this.originLabel(),
       activity: this.activity,
       decisionInFlight: (this.tracked?.active ?? false) && this.run.status !== 'stopped',
       decisionElapsedMs: this.tracked?.active && this.run.status !== 'stopped' ? Date.now() - this.tracked.startedAt : 0,
       lastLatencyMs: last ? last.latencyMs : null,
-      canRetry: lastMissed && !this.busy && this.run.status !== 'stopped',
+      canRetry: this.run.canRetry,
       metrics,
       events: this.timeline(view, rec.decisions),
       decisions: rec.decisions.map((d) => ({
         tick: d.tick, origin: d.origin, status: d.status, reason: d.reason, latencyMs: d.latencyMs, attempts: d.attempts,
         ...(d.candidate ? { candidate: d.candidate } : {}), ...(d.usage ? { usage: d.usage } : {}), ...(d.reportedModel ? { reportedModel: d.reportedModel } : {}),
       })),
-      snapshots: [...(view === 'observer' ? this.obsSnaps : this.defSnaps).values()],
-      ...(view === 'observer' ? { spectator: this.run.spectatorView() } : { projection: this.run.projection() }),
+      // Only the latest snapshot rides along with every poll; older ones are fetched on demand (GET /api/runs/:id/snapshot).
+      snapshots: this.latestSnapshots(view),
+      snapshotTicks: this.snapshotTicks(),
+      org: this.orgSummary(view),
+      graph: this.run.engine.graph(),
+      traffic: this.run.projection().traffic,
+      lineage: rec.lineage ?? null, parentId: this.parentId, loadedFrom: this.loadedFrom,
+      engineRunId: rec.runId,
+      ...(view === 'observer' ? { binding: JSON.parse(JSON.stringify(this.org.binding)) as unknown, spectator: this.run.spectatorView() } : { projection: this.run.projection() }),
       error: this.error, savedAs: this.savedAs,
       ...(view === 'observer' ? { finalStateHash: rec.finalStateHash } : {}),
     };
@@ -206,6 +315,7 @@ export class ManagedRun {
 export interface ManagerOptions {
   runsDir: string;
   lock: Mutex;
+  store: Store;
   providerFor: (mock: boolean) => Promise<{ config: ProviderConfig; source: 'live' | 'mock' }>;
 }
 
@@ -218,31 +328,87 @@ export class RunManager {
     return this.runs.get(id);
   }
 
-  async create(seed: number, defender: DefenderKind, mock: boolean): Promise<ManagedRun> {
-    const id = randomBytes(6).toString('hex');
-    let decider: Decider;
-    let source: Source = 'rules';
-    let lock: Mutex | null = null;
+  private async makeDecider(defender: DefenderKind, mock: boolean): Promise<{ decider: Decider; source: Source; lock: Mutex | null }> {
     if (defender === 'model') {
       const p = await this.opts.providerFor(mock);
-      decider = new OpenAICompatibleProvider(p.config, { source: p.source });
-      source = p.source;
-      lock = this.opts.lock;
-    } else {
-      decider = createPolicyDecider(defender);
+      return { decider: new OpenAICompatibleProvider(p.config, { source: p.source }), source: p.source, lock: this.opts.lock };
     }
-    const m = new ManagedRun(id, seed, defender, source, decider, lock);
+    return { decider: createPolicyDecider(defender), source: 'rules', lock: null };
+  }
+
+  private register(m: ManagedRun): ManagedRun {
     m.onSettled = (r) => this.settled(r);
-    this.runs.set(id, m);
+    this.runs.set(m.id, m);
     this.evict();
     return m;
+  }
+
+  async create(seed: number, defender: DefenderKind, mock: boolean, org: OrgSpec = firstContactOrg()): Promise<ManagedRun> {
+    const id = randomBytes(6).toString('hex');
+    const d = await this.makeDecider(defender, mock);
+    return this.register(new ManagedRun(id, seed, defender, d.source, d.decider, d.lock, { org }));
+  }
+
+  /** Fork a run at `atTick` (0..current tick) under a new defender. The parent is untouched. */
+  async branch(parent: ManagedRun, atTick: number, defender: DefenderKind, mock: boolean): Promise<ManagedRun> {
+    if (parent.busy) throw new RunError(409, 'run_busy', `run is busy (${parent.activity})`);
+    if (atTick < 0 || atTick > parent.run.tick) throw new RunError(400, 'invalid_tick', `atTick must be between 0 and ${parent.run.tick}`);
+    const d = await this.makeDecider(defender, mock);
+    const snaps = newSnapshotSet();
+    try {
+      // Random branch suffix: engine run ids stay unique across server restarts and repeated branches of the same save.
+      const rec = parent.record();
+      const { run } = await branchRun({ ...rec, runId: rec.runId.slice(0, 120) }, atTick, d.decider, { branchId: randomBytes(4).toString('hex'), defenderKind: defender, org: parent.org, onTick: (r) => collectSnapshots(snaps, r) });
+      parent.branches++;
+      const id = randomBytes(6).toString('hex');
+      return this.register(new ManagedRun(id, parent.seed, defender, d.source, d.decider, d.lock, { run, snaps, parentId: parent.id, provenance: parent.provenance }));
+    } catch (e) {
+      if (e instanceof BranchError) throw new RunError(e.code === 'invalid_tick' ? 400 : 409, `branch_${e.code}`, e.message);
+      throw e;
+    }
+  }
+
+  /** Persist a run's record. Refuses stopped runs (a frozen world cannot be reproduced by replay). */
+  save(m: ManagedRun, label?: string): string {
+    if (m.busy) throw new RunError(409, 'run_busy', `run is busy (${m.activity})`);
+    if (m.run.status === 'stopped') throw new RunError(409, 'run_stopped', 'a stopped run cannot be saved');
+    try {
+      return this.opts.store.save(m.record(), { ...(label ? { label } : {}), source: m.shownSource, defender: m.defender, ...(m.parentId ? { parentId: m.parentId } : {}), tick: m.run.tick, provenance: m.provenance });
+    } catch (e) {
+      if (e instanceof QuotaError) throw new RunError(409, 'saves_quota', e.message);
+      throw e;
+    }
+  }
+
+  /** Rebuild a run from a save by replaying to its tick (hash-verified), then hand off to a fresh decider of the original kind. */
+  async load(saveId: string): Promise<ManagedRun> {
+    const got = this.opts.store.get(saveId);
+    if (!got) throw new RunError(404, 'save_not_found');
+    const { summary, record } = got;
+    const org = resolveOrg(record.config.org);
+    if (!org) throw new RunError(409, 'org_unresolvable', 'saved organization cannot be regenerated');
+    const snaps = newSnapshotSet();
+    const complete = record.status === 'complete';
+    // The id is not part of the state hash: every load gets its own engine run id (envelopes never cross loads).
+    const loadRunId = `${record.runId.slice(0, 120)}-l${randomBytes(4).toString('hex')}`;
+    const res = await replayRecord(record, { ...(complete || record.legacy ? {} : { untilTick: summary.tick }), org, runId: loadRunId, yieldEvery: 5, onTick: (r) => collectSnapshots(snaps, r) });
+    if (!res.match) throw new RunError(409, 'load_hash_mismatch', `replay does not reproduce the save: ${res.desync ?? 'state hash differs'}`);
+    const kind = (['none', 'playbook', 'adaptive', 'model'] as const).find((k) => k === record.defender.kind) ?? 'none';
+    const imported = summary.provenance === 'imported';
+    const mock = summary.source === 'mock';
+    const run = res.run;
+    run.restoreDecisions(record.decisions); // keep original telemetry (latency, usage, sanitized prompts)
+    if (record.lineage) run.setLineage(record.lineage);
+    const d = complete ? { decider: null, source: (summary.source as Source), lock: null } : await this.makeDecider(kind, mock);
+    const id = randomBytes(6).toString('hex');
+    return this.register(new ManagedRun(id, record.seed, kind, d.source, d.decider, d.lock, { run, snaps, loadedFrom: saveId, provenance: imported ? 'imported' : 'local' }));
   }
 
   private settled(m: ManagedRun): void {
     if (m.run.status === 'complete') {
       m.completedAt = Date.now();
       m.save(this.opts.runsDir);
-      this.latest.set(m.defender, m);
+      if (!m.parentId && !m.loadedFrom) this.latest.set(m.defender, m); // branches and loaded saves never feed the compare table
     }
   }
 

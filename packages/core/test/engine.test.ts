@@ -16,7 +16,7 @@ describe('determinism and replay', () => {
     const r = await replayRecord(JSON.parse(JSON.stringify(a)));
     expect(r.match).toBe(true);
     expect(r.desync).toBeNull();
-    expect(a.rngStreams.map((s) => s.name)).toEqual(['background', 'stress']);
+    expect(a.rngStreams.map((s) => s.name)).toEqual(['background', 'stress', 'traffic']);
     expect(a.versions.engineVersion).toBeTruthy();
   });
   it('different seeds change the noise (and the state hash)', async () => {

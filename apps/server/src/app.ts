@@ -3,21 +3,29 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { ENGINE_VERSION } from '@blackwall/core';
+import { ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, firstContactOrg, generateOrg, orgHash, type OrgSpec } from '@blackwall/core';
 import { ConfigError, loadConfig, providerTest, startMockProvider, type MockProvider, type ProviderConfig } from '@blackwall/providers';
+import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
+import { ImportError, validateImport } from './importer';
 import { Mutex } from './mutex';
-import { RunManager, type DefenderKind } from './runs';
+import { RunError, RunManager, type DefenderKind } from './runs';
 import { SESSION_HEADER, checkRequest } from './security';
 import { serveStatic } from './static';
+import { QuotaError, Store } from './store';
 
 export const DEFAULT_PORT = 5317;
 const MAX_BODY = 16 * 1024;
+/** Only POST /api/import may carry a large body (a full run record). */
+export const MAX_IMPORT_BODY = 8 * 1024 * 1024;
+const DRAIN_CAP = 64 * 1024 * 1024;
 
 export interface ServerOptions {
   /** Preferred port (0 = any free). Falls back to a free port when busy. */
   port?: number;
   webDist?: string;
   runsDir?: string;
+  /** Directory for blackwall.sqlite. Default: env BLACKWALL_DATA_DIR, else the repo's data/ folder. */
+  dataDir?: string;
   /** Override provider baseUrl (e.g. a closed port in tests). */
   providerUrl?: string;
   /** Delay applied by the in-process mock provider (tests: makes in-flight decisions observable). */
@@ -38,7 +46,31 @@ class HttpError extends Error {
   }
 }
 
+const orgChoice = z.discriminatedUnion('preset', [
+  z.strictObject({ preset: z.literal('first-contact') }),
+  z.strictObject({
+    preset: z.literal('generated'), seed: z.number().int().min(0).max(4294967295),
+    size: z.number().int().min(ORG_MIN_SIZE, `size must be ${ORG_MIN_SIZE}..${ORG_MAX_SIZE}`).max(ORG_MAX_SIZE, `size must be ${ORG_MIN_SIZE}..${ORG_MAX_SIZE}`),
+    template: z.enum(ORG_TEMPLATES),
+  }),
+]);
+type OrgChoice = z.infer<typeof orgChoice>;
+const orgFromChoice = (c: OrgChoice | undefined): OrgSpec => (!c || c.preset === 'first-contact' ? firstContactOrg() : generateOrg({ seed: c.seed, size: c.size, template: c.template }));
+const previewQuery = z.object({
+  preset: z.enum(['first-contact', 'generated']),
+  seed: z.coerce.number().int().min(0).max(4294967295).optional(),
+  size: z.coerce.number().int().min(ORG_MIN_SIZE).max(ORG_MAX_SIZE).optional(),
+  template: z.enum(ORG_TEMPLATES).optional(),
+}).strict();
+const saveBody = z.object({ label: z.string().max(80).optional() }).strict();
+const branchBody = z.object({
+  atTick: z.number().int().min(0).max(100000),
+  defender: z.enum(['none', 'playbook', 'adaptive', 'model']),
+  mockProvider: z.boolean().optional(),
+}).strict();
+
 const createRunBody = z.object({
+  org: orgChoice.optional(),
   seed: z.number().int().min(0).max(4294967295),
   defender: z.enum(['none', 'playbook', 'adaptive', 'model']),
   mockProvider: z.boolean().optional(),
@@ -46,6 +78,7 @@ const createRunBody = z.object({
 const testBody = z.object({ mockProvider: z.boolean().optional() }).strict();
 const emptyBody = z.object({}).strict();
 const viewQuery = z.enum(['defender', 'observer']);
+const snapshotQuery = z.object({ tick: z.coerce.number().int().min(0).max(100000), view: viewQuery.optional() }).strict();
 
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
   const webDist = opts.webDist ?? fileURLToPath(new URL('../../web/dist', import.meta.url));
@@ -76,17 +109,21 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const m = await getMock();
     return { config: { ...l.config, baseUrl: m.baseUrl, model: m.modelId }, source: 'mock' };
   };
-  const manager = new RunManager({ runsDir, lock, providerFor });
+  const dataDir = opts.dataDir ?? process.env.BLACKWALL_DATA_DIR ?? fileURLToPath(new URL('../../../data', import.meta.url));
+  const store = new Store(dataDir);
+  const manager = new RunManager({ runsDir, lock, store, providerFor });
 
-  async function readJson(req: IncomingMessage): Promise<unknown> {
+  async function readJson(req: IncomingMessage, maxBody: number): Promise<unknown> {
     if (req.method === 'GET' || req.method === 'HEAD') return undefined;
     const chunks: Buffer[] = [];
     let n = 0;
     for await (const c of req) {
       n += (c as Buffer).length;
-      if (n > MAX_BODY) throw new HttpError(413, 'body_too_large');
-      chunks.push(c as Buffer);
+      // Over the limit: stop buffering but drain (up to a cap) so the client can read the 413 instead of a reset.
+      if (n > DRAIN_CAP) throw new HttpError(413, 'body_too_large');
+      if (n <= maxBody) chunks.push(c as Buffer);
     }
+    if (n > maxBody) throw new HttpError(413, 'body_too_large');
     const text = Buffer.concat(chunks).toString('utf8');
     if (text.trim() === '') return {};
     const ct = (req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
@@ -116,7 +153,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const method = req.method ?? 'GET';
     const path = url.pathname;
-    const body = await readJson(req);
+    const body = await readJson(req, path === '/api/import' ? MAX_IMPORT_BODY : MAX_BODY);
     const seg = path.split('/').filter(Boolean); // ['api', ...]
 
     if (path === '/api/status' && method === 'GET') {
@@ -145,8 +182,39 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     }
     if (path === '/api/runs' && method === 'POST') {
       const b = parse(createRunBody, body);
-      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider);
-      return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel() });
+      const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org));
+      return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel(), orgHash: m.run.engine.orgHash });
+    }
+    if (path === '/api/orgs/preview' && method === 'GET') {
+      const q = parse(previewQuery, Object.fromEntries(url.searchParams));
+      if (q.preset === 'generated' && (q.seed === undefined || q.size === undefined || !q.template)) throw new HttpError(400, 'invalid_query', `generated needs seed, size (${ORG_MIN_SIZE}..${ORG_MAX_SIZE}) and template`);
+      const org = orgFromChoice(q.preset === 'generated' ? { preset: 'generated', seed: q.seed!, size: q.size!, template: q.template! } : { preset: 'first-contact' });
+      return sendJson(res, 200, orgPreview(org));
+    }
+    if (path === '/api/saves' && method === 'GET') return sendJson(res, 200, { saves: store.list() });
+    if (seg[0] === 'api' && seg[1] === 'saves' && seg[2] && seg[3] === 'load' && method === 'POST') {
+      parse(emptyBody, body);
+      const m = await manager.load(seg[2]);
+      return sendJson(res, 201, { id: m.id, tick: m.run.tick, status: m.run.status, defender: m.defender, source: m.source, originLabel: m.originLabel() });
+    }
+    if (path === '/api/import' && method === 'POST') {
+      const { record, tick } = await validateImport(body);
+      // Replay verifies the decisions, events and hashes; telemetry and defender.source are the sender's claim, so the save is 'imported' and never 'live'.
+      let id: string;
+      try {
+        id = store.save(record, { label: 'imported', source: 'imported', defender: record.defender.kind.slice(0, 40), tick, provenance: 'imported' });
+      } catch (e) {
+        if (e instanceof QuotaError) throw new HttpError(409, 'saves_quota', e.message);
+        throw e;
+      }
+      return sendJson(res, 201, { id, tick, status: record.status, orgHash: record.orgHash });
+    }
+    if (path === '/api/fixture/status' && method === 'GET') return sendJson(res, 200, fixtureStatus());
+    if (path === '/api/fixture/run' && method === 'POST') {
+      parse(emptyBody, body);
+      const r = await runAndCacheFixtureValidation();
+      if (r.status === 'blocked') return sendJson(res, 409, { error: 'isolation_unavailable', reason: r.reason ?? 'isolation unavailable' });
+      return sendJson(res, 200, r);
     }
     if (path === '/api/compare' && method === 'GET') return sendJson(res, 200, { rows: manager.compare() });
 
@@ -159,7 +227,28 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
         if (!v.success) throw new HttpError(400, 'invalid_view');
         return sendJson(res, 200, m.view(v.data));
       }
+      if (action === 'snapshot' && method === 'GET') {
+        const q = parse(snapshotQuery, Object.fromEntries(url.searchParams));
+        const s = m.snapshotAt(q.view ?? 'defender', q.tick);
+        if (!s) throw new HttpError(404, 'snapshot_not_found');
+        return sendJson(res, 200, s);
+      }
+      if ((action === 'record' || action === 'export') && method === 'GET' && m.busy) throw new HttpError(409, 'run_busy', `run is busy (${m.activity})`);
       if (action === 'record' && method === 'GET') return sendJson(res, 200, m.record());
+      if (action === 'export' && method === 'GET') {
+        const text = JSON.stringify(m.record());
+        res.writeHead(200, { ...baseHeaders, 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'content-disposition': `attachment; filename="blackwall-run-${m.id}.json"` });
+        return void res.end(text);
+      }
+      if (action === 'save' && method === 'POST') {
+        const b = parse(saveBody, body);
+        return sendJson(res, 201, { id: manager.save(m, b.label) });
+      }
+      if (action === 'branch' && method === 'POST') {
+        const b = parse(branchBody, body);
+        const c = await manager.branch(m, b.atTick, b.defender as DefenderKind, !!b.mockProvider);
+        return sendJson(res, 201, { id: c.id, parentId: m.id, tick: c.run.tick, defender: c.defender, source: c.source, originLabel: c.originLabel(), runId: c.run.engine.runId });
+      }
       if (method === 'POST') {
         parse(emptyBody, body);
         if (action === 'stop') {
@@ -178,7 +267,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           if (action === 'step') m.startStep();
           else if (action === 'run-to-end') m.startRunToEnd();
           else {
-            if (!m.view('defender').canRetry) throw new HttpError(409, 'nothing_to_retry');
+            if (!m.run.canRetry) throw new HttpError(409, 'nothing_to_retry');
             m.startRetry();
           }
           return sendJson(res, 202, { ok: true, started: action });
@@ -204,6 +293,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       } catch (e) {
         if (res.headersSent) return void res.end();
         if (e instanceof HttpError) return sendJson(res, e.status, { error: e.code, message: e.message });
+        if (e instanceof RunError) return sendJson(res, e.status, { error: e.code, message: e.message });
+        if (e instanceof ImportError) return sendJson(res, 400, { error: e.code, message: e.message });
         sendJson(res, 500, { error: 'internal_error' });
       }
     })();
@@ -229,8 +320,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       manager.stopAll();
       await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
       await mock?.close();
+      store.close();
     },
   };
 }
 
 export { SESSION_HEADER };
+
+function orgPreview(org: OrgSpec) {
+  const assetsByKind: Record<string, number> = {};
+  for (const a of org.assets) assetsByKind[a.kind] = (assetsByKind[a.kind] ?? 0) + 1;
+  return {
+    name: org.name, kind: org.kind, template: org.template, source: org.source, orgHash: orgHash(org),
+    range: { sizeMin: ORG_MIN_SIZE, sizeMax: ORG_MAX_SIZE, templates: ORG_TEMPLATES },
+    departments: org.departments.length, staff: org.staff.length, assets: org.assets.length, assetsByKind,
+    jobs: org.jobs.length, edges: org.edges.length, sessions: assetsByKind.session ?? 0, maintenanceWindows: org.maintenance.length,
+  };
+}

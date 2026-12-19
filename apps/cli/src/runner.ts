@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Run, createPolicyDecider, type Decider, type RunRecord } from '@blackwall/core';
+import { Run, createPolicyDecider, type Decider, type OrgSpec, type RunRecord } from '@blackwall/core';
 import { OpenAICompatibleProvider, loadConfig, startMockProvider, type MockProvider, type ProviderConfig } from '@blackwall/providers';
 
 export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -35,9 +35,9 @@ export interface RunOutcome {
   record: RunRecord;
 }
 
-export async function runOne(seed: number, kind: DefenderKind, opts: { incidentAt: number; setup?: ProviderSetup; onProgress?: (msg: string) => void }): Promise<RunOutcome> {
+export async function runOne(seed: number, kind: DefenderKind, opts: { incidentAt: number; org?: OrgSpec; setup?: ProviderSetup; onProgress?: (msg: string) => void }): Promise<RunOutcome> {
   const decider = deciderFor(kind, opts.setup);
-  const run = new Run({ seed, decider, incidentAt: opts.incidentAt, defenderKind: kind });
+  const run = new Run({ seed, ...(opts.org ? { org: opts.org } : {}), decider, incidentAt: opts.incidentAt, defenderKind: kind });
   await run.runToEnd((r) => {
     if (r.decisionRequested) opts.onProgress?.(`  tick ${String(r.tick).padStart(2)} ${r.outcome}`);
   });

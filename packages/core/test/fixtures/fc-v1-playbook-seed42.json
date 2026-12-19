@@ -1,0 +1,3937 @@
+{
+  "schema": "blackwall.run/1",
+  "runId": "run-42",
+  "seed": 42,
+  "scenarioId": "first-contact",
+  "versions": {
+    "engineVersion": "0.1.1",
+    "rulesVersion": "rules/2"
+  },
+  "config": {
+    "episodeLength": 40,
+    "actionBudget": 12,
+    "incidentAtTick": 5
+  },
+  "defender": {
+    "kind": "playbook",
+    "origin": "rules:playbook",
+    "source": "rules"
+  },
+  "rngStreams": [
+    {
+      "name": "background",
+      "seed": 1133757511
+    },
+    {
+      "name": "stress",
+      "seed": 171905731
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "tick": 1,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 2,
+      "tick": 1,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 1
+      }
+    },
+    {
+      "seq": 3,
+      "tick": 1,
+      "type": "job_completed",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 1
+      }
+    },
+    {
+      "seq": 4,
+      "tick": 1,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 5,
+      "tick": 2,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 6,
+      "tick": 2,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 2
+      }
+    },
+    {
+      "seq": 7,
+      "tick": 2,
+      "type": "job_completed",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 2
+      }
+    },
+    {
+      "seq": 8,
+      "tick": 2,
+      "type": "job_completed",
+      "data": {
+        "jobId": "ops-export",
+        "due": 2
+      }
+    },
+    {
+      "seq": 9,
+      "tick": 2,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 10,
+      "tick": 3,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 11,
+      "tick": 3,
+      "type": "job_completed",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 3
+      }
+    },
+    {
+      "seq": 12,
+      "tick": 3,
+      "type": "job_completed",
+      "data": {
+        "jobId": "report-build",
+        "due": 3
+      }
+    },
+    {
+      "seq": 13,
+      "tick": 3,
+      "type": "job_completed",
+      "data": {
+        "jobId": "fin-close",
+        "due": 3
+      }
+    },
+    {
+      "seq": 14,
+      "tick": 3,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 15,
+      "tick": 4,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 16,
+      "tick": 4,
+      "type": "job_completed",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 4
+      }
+    },
+    {
+      "seq": 17,
+      "tick": 4,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 18,
+      "tick": 5,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 19,
+      "tick": 5,
+      "type": "job_completed",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 5
+      }
+    },
+    {
+      "seq": 20,
+      "tick": 5,
+      "type": "job_completed",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 5
+      }
+    },
+    {
+      "seq": 21,
+      "tick": 5,
+      "type": "job_completed",
+      "data": {
+        "jobId": "timesheet",
+        "due": 5
+      }
+    },
+    {
+      "seq": 22,
+      "tick": 5,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 23,
+      "tick": 5,
+      "type": "incident_begun",
+      "data": {
+        "startTick": 5
+      }
+    },
+    {
+      "seq": 24,
+      "tick": 6,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 25,
+      "tick": 6,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0001",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 26,
+      "tick": 6,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 27,
+      "tick": 6,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0002",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 28,
+      "tick": 6,
+      "type": "job_completed",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 6
+      }
+    },
+    {
+      "seq": 29,
+      "tick": 6,
+      "type": "job_completed",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 6
+      }
+    },
+    {
+      "seq": 30,
+      "tick": 6,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0003",
+        "kind": "integrity_drop",
+        "assetId": "file-svc"
+      }
+    },
+    {
+      "seq": 31,
+      "tick": 6,
+      "type": "decision_requested",
+      "data": {
+        "revision": 7
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 32,
+      "tick": 6,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0001",
+            "ev-0002",
+            "ev-0003"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 9,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 33,
+      "tick": 7,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 34,
+      "tick": 7,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 35,
+      "tick": 7,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 7
+      }
+    },
+    {
+      "seq": 36,
+      "tick": 7,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 7,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 37,
+      "tick": 7,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 38,
+      "tick": 8,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 39,
+      "tick": 8,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0004",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 40,
+      "tick": 8,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 11
+      }
+    },
+    {
+      "seq": 41,
+      "tick": 8,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 8,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 42,
+      "tick": 8,
+      "type": "decision_requested",
+      "data": {
+        "revision": 10
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 43,
+      "tick": 8,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "wait",
+          "targetId": "none",
+          "evidenceIds": [],
+          "expectedEffect": "none",
+          "verifyByTick": 9
+        },
+        "cost": 0
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 44,
+      "tick": 9,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 45,
+      "tick": 9,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 46,
+      "tick": 9,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 9,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 47,
+      "tick": 9,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 9,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 48,
+      "tick": 9,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0005",
+        "kind": "availability_drop",
+        "assetId": "ws-ops-1"
+      }
+    },
+    {
+      "seq": 49,
+      "tick": 9,
+      "type": "verification_failed",
+      "data": {
+        "outcomeId": "out-0001",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "still_falling"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 50,
+      "tick": 9,
+      "type": "decision_requested",
+      "data": {
+        "revision": 12
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 51,
+      "tick": 9,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0002",
+            "ev-0003",
+            "ev-0004"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 12,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 52,
+      "tick": 10,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 53,
+      "tick": 10,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 54,
+      "tick": 10,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0006",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 55,
+      "tick": 10,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0007",
+        "kind": "session_activity",
+        "assetId": "ws-ops-1",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 56,
+      "tick": 10,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 7
+      }
+    },
+    {
+      "seq": 57,
+      "tick": 10,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 10
+      }
+    },
+    {
+      "seq": 58,
+      "tick": 10,
+      "type": "job_completed",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 10
+      }
+    },
+    {
+      "seq": 59,
+      "tick": 10,
+      "type": "job_completed",
+      "data": {
+        "jobId": "timesheet",
+        "due": 10
+      }
+    },
+    {
+      "seq": 60,
+      "tick": 10,
+      "type": "job_completed",
+      "data": {
+        "jobId": "fin-close",
+        "due": 10
+      }
+    },
+    {
+      "seq": 61,
+      "tick": 10,
+      "type": "decision_requested",
+      "data": {
+        "revision": 14
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 62,
+      "tick": 10,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "ws-ops-1",
+          "evidenceIds": [
+            "ev-0005",
+            "ev-0007"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 13,
+          "explanation": "playbook: availability alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 63,
+      "tick": 11,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 64,
+      "tick": 11,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0008",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 65,
+      "tick": 11,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 66,
+      "tick": 11,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "report-build",
+        "due": 8
+      }
+    },
+    {
+      "seq": 67,
+      "tick": 11,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 11,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 68,
+      "tick": 11,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0009",
+        "kind": "recovered",
+        "assetId": "ws-ops-1"
+      }
+    },
+    {
+      "seq": 69,
+      "tick": 11,
+      "type": "decision_requested",
+      "data": {
+        "revision": 16
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 70,
+      "tick": 11,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "wait",
+          "targetId": "none",
+          "evidenceIds": [],
+          "expectedEffect": "none",
+          "verifyByTick": 12
+        },
+        "cost": 0
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 71,
+      "tick": 12,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 72,
+      "tick": 12,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 11
+      }
+    },
+    {
+      "seq": 73,
+      "tick": 12,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 9
+      }
+    },
+    {
+      "seq": 74,
+      "tick": 12,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 9
+      }
+    },
+    {
+      "seq": 75,
+      "tick": 12,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 12,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 76,
+      "tick": 12,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 12,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 77,
+      "tick": 12,
+      "type": "verification_failed",
+      "data": {
+        "outcomeId": "out-0002",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "still_falling"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 78,
+      "tick": 12,
+      "type": "decision_requested",
+      "data": {
+        "revision": 18
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 79,
+      "tick": 12,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0004",
+            "ev-0006",
+            "ev-0008"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 15,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 80,
+      "tick": 13,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 81,
+      "tick": 13,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 82,
+      "tick": 13,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 13
+      }
+    },
+    {
+      "seq": 83,
+      "tick": 13,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 13,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 84,
+      "tick": 13,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 13,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 85,
+      "tick": 13,
+      "type": "verification_passed",
+      "data": {
+        "outcomeId": "out-0003",
+        "action": "restrict",
+        "targetId": "ws-ops-1",
+        "detail": "stable"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 86,
+      "tick": 13,
+      "type": "decision_requested",
+      "data": {
+        "revision": 20
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 87,
+      "tick": 13,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "wait",
+          "targetId": "none",
+          "evidenceIds": [],
+          "expectedEffect": "none",
+          "verifyByTick": 14
+        },
+        "cost": 0
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 88,
+      "tick": 14,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 89,
+      "tick": 14,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0010",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 90,
+      "tick": 14,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 91,
+      "tick": 14,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0011",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 92,
+      "tick": 14,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 93,
+      "tick": 14,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 11
+      }
+    },
+    {
+      "seq": 94,
+      "tick": 14,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 14,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 95,
+      "tick": 14,
+      "type": "job_completed",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 14
+      }
+    },
+    {
+      "seq": 96,
+      "tick": 14,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0012",
+        "kind": "availability_drop",
+        "assetId": "id-core"
+      }
+    },
+    {
+      "seq": 97,
+      "tick": 14,
+      "type": "decision_requested",
+      "data": {
+        "revision": 22
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 98,
+      "tick": 14,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "id-core",
+          "evidenceIds": [
+            "ev-0011",
+            "ev-0012"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 17,
+          "explanation": "playbook: availability alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 99,
+      "tick": 15,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 100,
+      "tick": 15,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 101,
+      "tick": 15,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 102,
+      "tick": 15,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 12
+      }
+    },
+    {
+      "seq": 103,
+      "tick": 15,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 12
+      }
+    },
+    {
+      "seq": 104,
+      "tick": 15,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 15,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 105,
+      "tick": 15,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "timesheet",
+        "due": 15,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 106,
+      "tick": 15,
+      "type": "verification_failed",
+      "data": {
+        "outcomeId": "out-0004",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "still_falling"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 107,
+      "tick": 15,
+      "type": "decision_requested",
+      "data": {
+        "revision": 24
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 108,
+      "tick": 15,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0006",
+            "ev-0008",
+            "ev-0010"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 18,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 109,
+      "tick": 16,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 110,
+      "tick": 16,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 111,
+      "tick": 16,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0013",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 112,
+      "tick": 16,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 113,
+      "tick": 16,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 13
+      }
+    },
+    {
+      "seq": 114,
+      "tick": 16,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "report-build",
+        "due": 13
+      }
+    },
+    {
+      "seq": 115,
+      "tick": 16,
+      "type": "decision_requested",
+      "data": {
+        "revision": 26
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 116,
+      "tick": 16,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "wait",
+          "targetId": "none",
+          "evidenceIds": [],
+          "expectedEffect": "none",
+          "verifyByTick": 17
+        },
+        "cost": 0
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 117,
+      "tick": 17,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 118,
+      "tick": 17,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0014",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 119,
+      "tick": 17,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 120,
+      "tick": 17,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 121,
+      "tick": 17,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 14
+      }
+    },
+    {
+      "seq": 122,
+      "tick": 17,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 17,
+        "deps": [
+          "file-svc",
+          "id-core",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 123,
+      "tick": 17,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 17,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 124,
+      "tick": 17,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 17,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 125,
+      "tick": 17,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "fin-close",
+        "due": 17,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 126,
+      "tick": 17,
+      "type": "verification_failed",
+      "data": {
+        "outcomeId": "out-0005",
+        "action": "restrict",
+        "targetId": "id-core",
+        "detail": "still_falling"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 127,
+      "tick": 17,
+      "type": "decision_requested",
+      "data": {
+        "revision": 28
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 128,
+      "tick": 17,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "id-core",
+          "evidenceIds": [
+            "ev-0011",
+            "ev-0012",
+            "ev-0013"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 20,
+          "explanation": "playbook: availability alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 129,
+      "tick": 18,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 130,
+      "tick": 18,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 131,
+      "tick": 18,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 11
+      }
+    },
+    {
+      "seq": 132,
+      "tick": 18,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 15
+      }
+    },
+    {
+      "seq": 133,
+      "tick": 18,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "timesheet",
+        "due": 15
+      }
+    },
+    {
+      "seq": 134,
+      "tick": 18,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 18,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 135,
+      "tick": 18,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 18,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 136,
+      "tick": 18,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 18,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 137,
+      "tick": 18,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 18,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 138,
+      "tick": 18,
+      "type": "verification_passed",
+      "data": {
+        "outcomeId": "out-0006",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "stable"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 139,
+      "tick": 18,
+      "type": "decision_requested",
+      "data": {
+        "revision": 30
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 140,
+      "tick": 18,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0008",
+            "ev-0010",
+            "ev-0014"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 21,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 141,
+      "tick": 19,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 142,
+      "tick": 19,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 143,
+      "tick": 19,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0015",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 144,
+      "tick": 19,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 145,
+      "tick": 19,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 19
+      }
+    },
+    {
+      "seq": 146,
+      "tick": 19,
+      "type": "decision_requested",
+      "data": {
+        "revision": 32
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 147,
+      "tick": 19,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "wait",
+          "targetId": "none",
+          "evidenceIds": [],
+          "expectedEffect": "none",
+          "verifyByTick": 20
+        },
+        "cost": 0
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 148,
+      "tick": 20,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 149,
+      "tick": 20,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0016",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 150,
+      "tick": 20,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 151,
+      "tick": 20,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 152,
+      "tick": 20,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 17
+      }
+    },
+    {
+      "seq": 153,
+      "tick": 20,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 17
+      }
+    },
+    {
+      "seq": 154,
+      "tick": 20,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 17
+      }
+    },
+    {
+      "seq": 155,
+      "tick": 20,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "fin-close",
+        "due": 17
+      }
+    },
+    {
+      "seq": 156,
+      "tick": 20,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "timesheet",
+        "due": 20,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 157,
+      "tick": 20,
+      "type": "verification_failed",
+      "data": {
+        "outcomeId": "out-0007",
+        "action": "restrict",
+        "targetId": "id-core",
+        "detail": "still_falling"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 158,
+      "tick": 20,
+      "type": "decision_requested",
+      "data": {
+        "revision": 34
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 159,
+      "tick": 20,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "id-core",
+          "evidenceIds": [
+            "ev-0012",
+            "ev-0013",
+            "ev-0015"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 23,
+          "explanation": "playbook: availability alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 160,
+      "tick": 21,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 161,
+      "tick": 21,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 162,
+      "tick": 21,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 163,
+      "tick": 21,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 18
+      }
+    },
+    {
+      "seq": 164,
+      "tick": 21,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 18
+      }
+    },
+    {
+      "seq": 165,
+      "tick": 21,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "report-build",
+        "due": 18
+      }
+    },
+    {
+      "seq": 166,
+      "tick": 21,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 18
+      }
+    },
+    {
+      "seq": 167,
+      "tick": 21,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 21,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 168,
+      "tick": 21,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 21,
+        "deps": [
+          "file-svc",
+          "id-core",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 169,
+      "tick": 21,
+      "type": "verification_passed",
+      "data": {
+        "outcomeId": "out-0008",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "stable"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 170,
+      "tick": 21,
+      "type": "decision_requested",
+      "data": {
+        "revision": 36
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 171,
+      "tick": 21,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0010",
+            "ev-0014",
+            "ev-0016"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 24,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 172,
+      "tick": 22,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 173,
+      "tick": 22,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 174,
+      "tick": 22,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0017",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 175,
+      "tick": 22,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 176,
+      "tick": 22,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 22,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 177,
+      "tick": 22,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 22,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 178,
+      "tick": 22,
+      "type": "decision_requested",
+      "data": {
+        "revision": 38
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 179,
+      "tick": 22,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "wait",
+          "targetId": "none",
+          "evidenceIds": [],
+          "expectedEffect": "none",
+          "verifyByTick": 23
+        },
+        "cost": 0
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 180,
+      "tick": 23,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 181,
+      "tick": 23,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0018",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 182,
+      "tick": 23,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 183,
+      "tick": 23,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 184,
+      "tick": 23,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "timesheet",
+        "due": 20
+      }
+    },
+    {
+      "seq": 185,
+      "tick": 23,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 23,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 186,
+      "tick": 23,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 23,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 187,
+      "tick": 23,
+      "type": "verification_failed",
+      "data": {
+        "outcomeId": "out-0009",
+        "action": "restrict",
+        "targetId": "id-core",
+        "detail": "still_falling"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 188,
+      "tick": 23,
+      "type": "decision_requested",
+      "data": {
+        "revision": 40
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 189,
+      "tick": 23,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "id-core",
+          "evidenceIds": [
+            "ev-0013",
+            "ev-0015",
+            "ev-0017"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 26,
+          "explanation": "playbook: availability alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 190,
+      "tick": 24,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 191,
+      "tick": 24,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 11
+      }
+    },
+    {
+      "seq": 192,
+      "tick": 24,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 193,
+      "tick": 24,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 21
+      }
+    },
+    {
+      "seq": 194,
+      "tick": 24,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 21
+      }
+    },
+    {
+      "seq": 195,
+      "tick": 24,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 24,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 196,
+      "tick": 24,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 24,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 197,
+      "tick": 24,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "fin-close",
+        "due": 24,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 198,
+      "tick": 24,
+      "type": "verification_passed",
+      "data": {
+        "outcomeId": "out-0010",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "stable"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 199,
+      "tick": 24,
+      "type": "decision_requested",
+      "data": {
+        "revision": 42
+      },
+      "origin": "harness"
+    },
+    {
+      "seq": 200,
+      "tick": 24,
+      "type": "decision_accepted",
+      "data": {
+        "decision": {
+          "action": "restrict",
+          "targetId": "file-svc",
+          "evidenceIds": [
+            "ev-0014",
+            "ev-0016",
+            "ev-0018"
+          ],
+          "expectedEffect": "stop_loss",
+          "verifyByTick": 27,
+          "explanation": "playbook: integrity alert -> restrict"
+        },
+        "cost": 1
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 201,
+      "tick": 25,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 202,
+      "tick": 25,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 203,
+      "tick": 25,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0019",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 204,
+      "tick": 25,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 205,
+      "tick": 25,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 22
+      }
+    },
+    {
+      "seq": 206,
+      "tick": 25,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 22
+      }
+    },
+    {
+      "seq": 207,
+      "tick": 25,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 25
+      }
+    },
+    {
+      "seq": 208,
+      "tick": 25,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 25,
+        "deps": [
+          "file-svc",
+          "id-core",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 209,
+      "tick": 25,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "timesheet",
+        "due": 25,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 210,
+      "tick": 25,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 211,
+      "tick": 26,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 212,
+      "tick": 26,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0020",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 213,
+      "tick": 26,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 214,
+      "tick": 26,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 215,
+      "tick": 26,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "report-build",
+        "due": 23
+      }
+    },
+    {
+      "seq": 216,
+      "tick": 26,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 23
+      }
+    },
+    {
+      "seq": 217,
+      "tick": 26,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 26,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 218,
+      "tick": 26,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 26,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 219,
+      "tick": 26,
+      "type": "verification_passed",
+      "data": {
+        "outcomeId": "out-0011",
+        "action": "restrict",
+        "targetId": "id-core",
+        "detail": "stable"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 220,
+      "tick": 26,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 221,
+      "tick": 27,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 222,
+      "tick": 27,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 223,
+      "tick": 27,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 224,
+      "tick": 27,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 24
+      }
+    },
+    {
+      "seq": 225,
+      "tick": 27,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 24
+      }
+    },
+    {
+      "seq": 226,
+      "tick": 27,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "fin-close",
+        "due": 24
+      }
+    },
+    {
+      "seq": 227,
+      "tick": 27,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 27,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 228,
+      "tick": 27,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 27,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 229,
+      "tick": 27,
+      "type": "verification_passed",
+      "data": {
+        "outcomeId": "out-0012",
+        "action": "restrict",
+        "targetId": "file-svc",
+        "detail": "stable"
+      },
+      "origin": "rules:playbook"
+    },
+    {
+      "seq": 230,
+      "tick": 27,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 231,
+      "tick": 28,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 232,
+      "tick": 28,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 233,
+      "tick": 28,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0021",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 234,
+      "tick": 28,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 235,
+      "tick": 28,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 25
+      }
+    },
+    {
+      "seq": 236,
+      "tick": 28,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "timesheet",
+        "due": 25
+      }
+    },
+    {
+      "seq": 237,
+      "tick": 28,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 28,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 238,
+      "tick": 28,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 239,
+      "tick": 29,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 240,
+      "tick": 29,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0022",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 241,
+      "tick": 29,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 242,
+      "tick": 29,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 243,
+      "tick": 29,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 26
+      }
+    },
+    {
+      "seq": 244,
+      "tick": 29,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 26
+      }
+    },
+    {
+      "seq": 245,
+      "tick": 29,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 29,
+        "deps": [
+          "file-svc",
+          "id-core",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 246,
+      "tick": 29,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 29,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 247,
+      "tick": 29,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 248,
+      "tick": 30,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 249,
+      "tick": 30,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 250,
+      "tick": 30,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 251,
+      "tick": 30,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 27
+      }
+    },
+    {
+      "seq": 252,
+      "tick": 30,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 27
+      }
+    },
+    {
+      "seq": 253,
+      "tick": 30,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 30,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 254,
+      "tick": 30,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 30,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 255,
+      "tick": 30,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "timesheet",
+        "due": 30,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 256,
+      "tick": 30,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 257,
+      "tick": 31,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 258,
+      "tick": 31,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 259,
+      "tick": 31,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0023",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 260,
+      "tick": 31,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 261,
+      "tick": 31,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "report-build",
+        "due": 28
+      }
+    },
+    {
+      "seq": 262,
+      "tick": 31,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 31
+      }
+    },
+    {
+      "seq": 263,
+      "tick": 31,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "fin-close",
+        "due": 31,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 264,
+      "tick": 31,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 265,
+      "tick": 32,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 266,
+      "tick": 32,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0024",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 267,
+      "tick": 32,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 11
+      }
+    },
+    {
+      "seq": 268,
+      "tick": 32,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 269,
+      "tick": 32,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 29
+      }
+    },
+    {
+      "seq": 270,
+      "tick": 32,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 29
+      }
+    },
+    {
+      "seq": 271,
+      "tick": 32,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 32,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 272,
+      "tick": 32,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 273,
+      "tick": 33,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 274,
+      "tick": 33,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 275,
+      "tick": 33,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 276,
+      "tick": 33,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 30
+      }
+    },
+    {
+      "seq": 277,
+      "tick": 33,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 30
+      }
+    },
+    {
+      "seq": 278,
+      "tick": 33,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "timesheet",
+        "due": 30
+      }
+    },
+    {
+      "seq": 279,
+      "tick": 33,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 33,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 280,
+      "tick": 33,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 33,
+        "deps": [
+          "file-svc",
+          "id-core",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 281,
+      "tick": 33,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 33,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 282,
+      "tick": 33,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 283,
+      "tick": 34,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 284,
+      "tick": 34,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 285,
+      "tick": 34,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0025",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 286,
+      "tick": 34,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 287,
+      "tick": 34,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "fin-close",
+        "due": 31
+      }
+    },
+    {
+      "seq": 288,
+      "tick": 34,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 34,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 289,
+      "tick": 34,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 34,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 290,
+      "tick": 34,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 34,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 291,
+      "tick": 34,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 292,
+      "tick": 35,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 293,
+      "tick": 35,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0026",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 294,
+      "tick": 35,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 295,
+      "tick": 35,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 296,
+      "tick": 35,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 32
+      }
+    },
+    {
+      "seq": 297,
+      "tick": 35,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 35,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 298,
+      "tick": 35,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "timesheet",
+        "due": 35,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 299,
+      "tick": 35,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 300,
+      "tick": 36,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 301,
+      "tick": 36,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 302,
+      "tick": 36,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 303,
+      "tick": 36,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 33
+      }
+    },
+    {
+      "seq": 304,
+      "tick": 36,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 33
+      }
+    },
+    {
+      "seq": 305,
+      "tick": 36,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "report-build",
+        "due": 33
+      }
+    },
+    {
+      "seq": 306,
+      "tick": 36,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 36,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 307,
+      "tick": 36,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 308,
+      "tick": 37,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 309,
+      "tick": 37,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 310,
+      "tick": 37,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0027",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 311,
+      "tick": 37,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 9
+      }
+    },
+    {
+      "seq": 312,
+      "tick": 37,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "payroll-run",
+        "due": 34
+      }
+    },
+    {
+      "seq": 313,
+      "tick": 37,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "backup-cycle",
+        "due": 34
+      }
+    },
+    {
+      "seq": 314,
+      "tick": 37,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 34
+      }
+    },
+    {
+      "seq": 315,
+      "tick": 37,
+      "type": "job_completed",
+      "data": {
+        "jobId": "payroll-reconcile",
+        "due": 37
+      }
+    },
+    {
+      "seq": 316,
+      "tick": 37,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 37,
+        "deps": [
+          "file-svc",
+          "id-core",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 317,
+      "tick": 37,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "ops-export",
+        "due": 37,
+        "deps": [
+          "file-svc"
+        ]
+      }
+    },
+    {
+      "seq": 318,
+      "tick": 37,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 319,
+      "tick": 38,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 320,
+      "tick": 38,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0028",
+        "kind": "session_activity",
+        "assetId": "file-svc",
+        "sessionId": "sess-07"
+      }
+    },
+    {
+      "seq": 321,
+      "tick": 38,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 322,
+      "tick": 38,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 12
+      }
+    },
+    {
+      "seq": 323,
+      "tick": 38,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ai-summary",
+        "due": 35
+      }
+    },
+    {
+      "seq": 324,
+      "tick": 38,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "timesheet",
+        "due": 35
+      }
+    },
+    {
+      "seq": 325,
+      "tick": 38,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "report-build",
+        "due": 38,
+        "deps": [
+          "file-svc",
+          "ws-ops-1"
+        ]
+      }
+    },
+    {
+      "seq": 326,
+      "tick": 38,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "msg-digest",
+        "due": 38,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 327,
+      "tick": 38,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "fin-close",
+        "due": 38,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 328,
+      "tick": 38,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    },
+    {
+      "seq": 329,
+      "tick": 39,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 330,
+      "tick": 39,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 11
+      }
+    },
+    {
+      "seq": 331,
+      "tick": 39,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 10
+      }
+    },
+    {
+      "seq": 332,
+      "tick": 39,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 36
+      }
+    },
+    {
+      "seq": 333,
+      "tick": 39,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "file-sync-fin",
+        "due": 39,
+        "deps": [
+          "file-svc",
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 334,
+      "tick": 39,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "nothing_new"
+      }
+    },
+    {
+      "seq": 335,
+      "tick": 40,
+      "type": "tick",
+      "data": {}
+    },
+    {
+      "seq": 336,
+      "tick": 40,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "integrity_loss",
+        "targetId": "file-svc",
+        "carrierId": "sess-07",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 337,
+      "tick": 40,
+      "type": "evidence",
+      "data": {
+        "id": "ev-0029",
+        "kind": "session_activity",
+        "assetId": "id-core",
+        "sessionId": "sess-12"
+      }
+    },
+    {
+      "seq": 338,
+      "tick": 40,
+      "type": "stress_applied",
+      "data": {
+        "cardId": "identity_anomaly",
+        "targetId": "id-core",
+        "carrierId": "sess-12",
+        "amount": 8
+      }
+    },
+    {
+      "seq": 339,
+      "tick": 40,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "file-sync-ops",
+        "due": 37
+      }
+    },
+    {
+      "seq": 340,
+      "tick": 40,
+      "type": "job_dropped",
+      "data": {
+        "jobId": "ops-export",
+        "due": 37
+      }
+    },
+    {
+      "seq": 341,
+      "tick": 40,
+      "type": "job_blocked",
+      "data": {
+        "jobId": "timesheet",
+        "due": 40,
+        "deps": [
+          "id-core"
+        ]
+      }
+    },
+    {
+      "seq": 342,
+      "tick": 40,
+      "type": "no_decision_requested",
+      "data": {
+        "reason": "budget_exhausted"
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "tick": 6,
+      "revision": 7,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0001",
+          "ev-0002",
+          "ev-0003"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 9,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 8,
+      "revision": 10,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "wait",
+        "targetId": "none",
+        "evidenceIds": [],
+        "expectedEffect": "none",
+        "verifyByTick": 9
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 9,
+      "revision": 12,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0002",
+          "ev-0003",
+          "ev-0004"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 12,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 10,
+      "revision": 14,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "ws-ops-1",
+        "evidenceIds": [
+          "ev-0005",
+          "ev-0007"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 13,
+        "explanation": "playbook: availability alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 11,
+      "revision": 16,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "wait",
+        "targetId": "none",
+        "evidenceIds": [],
+        "expectedEffect": "none",
+        "verifyByTick": 12
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 12,
+      "revision": 18,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0004",
+          "ev-0006",
+          "ev-0008"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 15,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 13,
+      "revision": 20,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "wait",
+        "targetId": "none",
+        "evidenceIds": [],
+        "expectedEffect": "none",
+        "verifyByTick": 14
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 14,
+      "revision": 22,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "id-core",
+        "evidenceIds": [
+          "ev-0011",
+          "ev-0012"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 17,
+        "explanation": "playbook: availability alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 15,
+      "revision": 24,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0006",
+          "ev-0008",
+          "ev-0010"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 18,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 16,
+      "revision": 26,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "wait",
+        "targetId": "none",
+        "evidenceIds": [],
+        "expectedEffect": "none",
+        "verifyByTick": 17
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 17,
+      "revision": 28,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "id-core",
+        "evidenceIds": [
+          "ev-0011",
+          "ev-0012",
+          "ev-0013"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 20,
+        "explanation": "playbook: availability alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 18,
+      "revision": 30,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0008",
+          "ev-0010",
+          "ev-0014"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 21,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 19,
+      "revision": 32,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "wait",
+        "targetId": "none",
+        "evidenceIds": [],
+        "expectedEffect": "none",
+        "verifyByTick": 20
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 20,
+      "revision": 34,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "id-core",
+        "evidenceIds": [
+          "ev-0012",
+          "ev-0013",
+          "ev-0015"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 23,
+        "explanation": "playbook: availability alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 21,
+      "revision": 36,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0010",
+          "ev-0014",
+          "ev-0016"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 24,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 22,
+      "revision": 38,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "wait",
+        "targetId": "none",
+        "evidenceIds": [],
+        "expectedEffect": "none",
+        "verifyByTick": 23
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 23,
+      "revision": 40,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "id-core",
+        "evidenceIds": [
+          "ev-0013",
+          "ev-0015",
+          "ev-0017"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 26,
+        "explanation": "playbook: availability alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    },
+    {
+      "tick": 24,
+      "revision": 42,
+      "origin": "rules:playbook",
+      "status": "accepted",
+      "candidate": {
+        "action": "restrict",
+        "targetId": "file-svc",
+        "evidenceIds": [
+          "ev-0014",
+          "ev-0016",
+          "ev-0018"
+        ],
+        "expectedEffect": "stop_loss",
+        "verifyByTick": 27,
+        "explanation": "playbook: integrity alert -> restrict"
+      },
+      "latencyMs": 0,
+      "attempts": 1
+    }
+  ],
+  "metrics": {
+    "jobs": {
+      "completed": 25,
+      "blocked": 60,
+      "dropped": 55,
+      "lateCompleted": 0,
+      "scheduled": 85,
+      "pending": 5
+    },
+    "decisions": {
+      "accepted": 12,
+      "waits": 6,
+      "rejected": 0,
+      "missed": 0,
+      "cancelled": 0
+    },
+    "verification": {
+      "passed": 6,
+      "failed": 6,
+      "unverified": 0
+    },
+    "adaptation": false,
+    "falsePositiveActions": 1,
+    "disruptionJobTicks": 5,
+    "compromisedAssetTicks": 56,
+    "firstContainmentTick": 6,
+    "budgetUsed": 12
+  },
+  "status": "complete",
+  "finalStateHash": "9871ef5a3633da5f88f900dfd7e445b67442eee036ada9ba978e66da582b0a95"
+}

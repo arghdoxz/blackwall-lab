@@ -1,6 +1,6 @@
-export const ENGINE_VERSION = '0.1.1';
+export const ENGINE_VERSION = '0.2.0';
 export const RULES_VERSION = 'rules/2';
-export const RECORD_SCHEMA = 'blackwall.run/1';
+export const RECORD_SCHEMA = 'blackwall.run/2';
 
 export const ACTIONS = ['wait', 'inspect', 'restrict', 'quarantine', 'suspend', 'restore', 'release', 'request_review'] as const;
 export type ActionType = (typeof ACTIONS)[number];
@@ -29,7 +29,7 @@ export interface Envelope {
 /** "rules:playbook" | "rules:adaptive" | "rules:none" | "model:<id>" | "harness" | "replay" */
 export type Origin = string;
 
-export type AssetKind = 'service' | 'records' | 'backup' | 'workstation' | 'worker' | 'session';
+export type AssetKind = 'service' | 'records' | 'backup' | 'workstation' | 'worker' | 'session' | 'device' | 'process' | 'file' | 'dataset';
 
 export interface AssetState {
   id: string;
@@ -72,11 +72,13 @@ export interface JobInstance {
 export interface Evidence {
   id: string;
   tick: number;
-  kind: 'integrity_drop' | 'availability_drop' | 'session_activity' | 'inspect_report' | 'recovered';
+  kind: 'integrity_drop' | 'availability_drop' | 'session_activity' | 'inspect_report' | 'recovered' | 'maintenance_notice';
   assetId?: string;
   sessionId?: string;
   sessions?: string[];
   value?: number;
+  /** maintenance_notice: planned window end tick (exclusive). */
+  until?: number;
 }
 
 export type IssueState = 'new' | 'persisting' | 'prolonged';
@@ -174,6 +176,8 @@ export interface DefenderProjection {
   failedApproaches: FailedApproach[];
   pendingVerifications: PendingView[];
   work: { completed: number; blocked: number; dropped: number };
+  /** Requests served per asset this tick (observable load). */
+  traffic: Record<string, number>;
 }
 
 // ---- Decider contract (shared by rule policies, model providers, replay) ----

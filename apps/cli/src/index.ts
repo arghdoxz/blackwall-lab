@@ -1,17 +1,65 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { replayRecord, type RunRecord } from '@blackwall/core';
+import { ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, firstContactOrg, generateOrg, orgHash, replayRecord, type OrgSpec, type OrgTemplate, type RunRecord } from '@blackwall/core';
 import { ConfigError, providerTest } from '@blackwall/providers';
 import { DEFENDERS, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
+import { runFixtureValidation } from '../../server/src/fixture/fixture.js';
 import { UsageError, flagInt, flagStr, parseArgs, percentile, table, type Args } from './util';
 
 const HELP = `blackwall - offline defensive research simulation (fictional numerical game)
 
   blackwall run --seed 42 --defender none|playbook|adaptive|model [--incident-at 5] [--out runs/x.json] [--provider-url URL] [--mock-provider]
-  blackwall replay <record.json>
+                [--org first-contact|generated --org-seed N --size 12..1000 --template finance|healthcare-admin|manufacturing|software]
+  blackwall replay <record.json> [--until-tick N]        (accepts blackwall.run/1 and /2 records)
+  blackwall org --seed N --size 12..1000 --template T [--json]   print the generated organization summary and its orgHash
+  blackwall fixture                                      run the disposable-fixture isolation validation (exit 0 passed, 2 blocked, 1 failed)
   blackwall provider-test [--provider-url URL] [--mock-provider]
-  blackwall compare --seed 42 [--defenders none,playbook,adaptive,model] [--incident-at 5] [--provider-url URL] [--mock-provider]
+  blackwall compare --seed 42 [--defenders none,playbook,adaptive,model] [--incident-at 5] [--provider-url URL] [--mock-provider] [--org ... as for run]
 `;
+
+function orgFromArgs(a: Args): OrgSpec {
+  const kind = flagStr(a, 'org') ?? 'first-contact';
+  if (kind === 'first-contact') return firstContactOrg();
+  if (kind !== 'generated') throw new UsageError('--org must be first-contact or generated');
+  return generated(a, flagInt(a, 'org-seed', 1));
+}
+function generated(a: Args, seed: number): OrgSpec {
+  const size = flagInt(a, 'size', 50);
+  if (size < ORG_MIN_SIZE || size > ORG_MAX_SIZE) throw new UsageError(`--size must be ${ORG_MIN_SIZE}..${ORG_MAX_SIZE}`);
+  const template = flagStr(a, 'template') ?? 'finance';
+  if (!(ORG_TEMPLATES as readonly string[]).includes(template)) throw new UsageError(`--template must be one of ${ORG_TEMPLATES.join('|')}`);
+  return generateOrg({ seed, size, template: template as OrgTemplate });
+}
+const orgLabel = (o: OrgSpec) => (o.source.kind === 'generated' ? `generated seed ${o.source.seed} size ${o.source.size} ${o.source.template}` : o.name);
+
+function orgSummaryCounts(org: OrgSpec) {
+  const byKind: Record<string, number> = {};
+  for (const x of org.assets) byKind[x.kind] = (byKind[x.kind] ?? 0) + 1;
+  return {
+    name: org.name, source: org.source, orgHash: orgHash(org), departments: org.departments.length, staff: org.staff.length, assets: org.assets.length,
+    assetsByKind: byKind, jobs: org.jobs.length, edges: org.edges.length, sessions: byKind.session ?? 0, maintenanceWindows: org.maintenance.length,
+  };
+}
+
+function cmdOrg(a: Args): number {
+  const org = generated(a, flagInt(a, 'seed', 1));
+  const s = orgSummaryCounts(org);
+  if (a.flags.has('json')) { console.log(JSON.stringify(s, null, 2)); return 0; }
+  console.log(`org: ${s.name}\n  source: ${JSON.stringify(s.source)}\n  departments ${s.departments}  staff ${s.staff}  assets ${s.assets}  jobs ${s.jobs}  edges ${s.edges}  sessions ${s.sessions}  maintenance windows ${s.maintenanceWindows}`);
+  console.log(`  assets by kind: ${Object.entries(s.assetsByKind).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+  console.log(`  orgHash ${s.orgHash}`);
+  return 0;
+}
+
+async function cmdFixture(): Promise<number> {
+  const r = await runFixtureValidation();
+  console.log(`fixture validation | node ${r.nodeVersion} | ${r.durationMs} ms`);
+  for (const c of r.probe) console.log(`  probe   ${c.denied ? 'DENIED ' : 'ALLOWED'} ${c.name}: ${c.detail}`);
+  for (const c of r.routines) console.log(`  routine ${c.ok ? 'ok     ' : 'FAILED '} ${c.name}: ${c.detail}`);
+  console.log(`  child: exited=${r.child.exited} code=${r.child.exitCode} signal=${r.child.signal}`);
+  console.log(`status: ${r.status.toUpperCase()}${r.reason ? ` (${r.reason})` : ''}`);
+  return r.status === 'passed' ? 0 : r.status === 'blocked' ? 2 : 1;
+}
 
 function timeline(record: RunRecord): string {
   const used = new Set<number>();
@@ -50,11 +98,12 @@ async function cmdRun(a: Args): Promise<number> {
   const incidentAt = flagInt(a, 'incident-at', 5);
   const mock = a.flags.has('mock-provider');
   const url = flagStr(a, 'provider-url');
+  const org = orgFromArgs(a);
   const setup = kind === 'model' ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock }) : undefined;
   try {
     const src = kind === 'model' ? (setup!.source === 'mock' ? 'MOCK provider (not live inference)' : `live provider ${setup!.config.baseUrl}`) : 'rules';
-    console.log(`Blackwall run | seed ${seed} | defender ${kind} | incident at tick ${incidentAt} | evidence source: ${src}`);
-    const out = await runOne(seed, kind, { incidentAt, ...(setup ? { setup } : {}) });
+    console.log(`Blackwall run | seed ${seed} | defender ${kind} | org ${orgLabel(org)} (${orgHash(org).slice(0, 12)}) | incident at tick ${incidentAt} | evidence source: ${src}`);
+    const out = await runOne(seed, kind, { incidentAt, org, ...(setup ? { setup } : {}) });
     console.log('\n' + timeline(out.record) + '\n\n' + summary(out));
     const file = saveRecord(out.record, flagStr(a, 'out') ?? join('runs', `run-seed${seed}-${kind}${setup?.source === 'mock' ? '-mock' : ''}.json`));
     console.log(`record saved: ${file}`);
@@ -68,8 +117,9 @@ async function cmdReplay(a: Args): Promise<number> {
   const file = a.positional[0];
   if (!file) throw new UsageError('replay needs a record file');
   const record = JSON.parse(readFileSync(file, 'utf8')) as RunRecord;
-  const r = await replayRecord(record);
-  console.log(`replay of ${file}\n  original hash ${r.expectedHash}\n  replay hash   ${r.actualHash}\n  hash match: ${r.match ? 'yes' : 'NO'}${r.desync ? `\n  desync: ${r.desync}` : ''}`);
+  const until = a.flags.has('until-tick') ? flagInt(a, 'until-tick', 0) : undefined;
+  const r = await replayRecord(record, until !== undefined ? { untilTick: until } : {});
+  console.log(`replay of ${file} (${record.schema}, mode ${r.mode}${until !== undefined ? `, until tick ${until}` : ''})\n  original hash ${r.expectedHash}\n  replay hash   ${r.actualHash}\n  hash match: ${r.match ? 'yes' : 'NO'}${r.desync ? `\n  desync: ${r.desync}` : ''}`);
   return r.match ? 0 : 1;
 }
 
@@ -99,10 +149,11 @@ async function cmdCompare(a: Args): Promise<number> {
   const kinds = (flagStr(a, 'defenders') ?? 'none,playbook,adaptive,model').split(',').map((s) => s.trim()) as DefenderKind[];
   for (const k of kinds) if (!DEFENDERS.includes(k)) throw new UsageError(`unknown defender "${k}"`);
   const url = flagStr(a, 'provider-url');
+  const org = orgFromArgs(a);
   const setup = kinds.includes('model') ? await setupProvider({ ...(url ? { providerUrl: url } : {}), mock: a.flags.has('mock-provider') }) : undefined;
   try {
     const outs: RunOutcome[] = [];
-    for (const k of kinds) outs.push(await runOne(seed, k, { incidentAt, ...(setup ? { setup } : {}) }));
+    for (const k of kinds) outs.push(await runOne(seed, k, { incidentAt, org, ...(setup ? { setup } : {}) }));
     const col = (o: RunOutcome) => {
       const m = o.record.metrics;
       const lat = o.record.decisions.filter((d) => d.latencyMs > 0 && d.status !== 'missed').map((d) => d.latencyMs);
@@ -121,7 +172,7 @@ async function cmdCompare(a: Args): Promise<number> {
     };
     const labels = ['evidence source', 'defender status', 'jobs completed', 'jobs blocked (ever)', 'jobs dropped', 'actions accepted/rejected/missed', 'verification failures', 'adaptation', 'false-pos actions / disruption job-ticks', 'compromised asset-ticks', 'latency p50 / p95 (ms)', 'tokens prompt / completion'];
     const cols = outs.map(col);
-    console.log(`Blackwall compare | seed ${seed} | incident at tick ${incidentAt}${setup ? ` | model evidence: ${setup.source === 'mock' ? 'MOCK (not live inference)' : 'live endpoint (see defender status)'}` : ''}\n`);
+    console.log(`Blackwall compare | seed ${seed} | org ${orgLabel(org)} | incident at tick ${incidentAt}${setup ? ` | model evidence: ${setup.source === 'mock' ? 'MOCK (not live inference)' : 'live endpoint (see defender status)'}` : ''}\n`);
     console.log(table(['metric', ...kinds.map((k) => (k === 'model' ? `model[${setup!.source}]` : k))], labels.map((l, i) => [l, ...cols.map((c) => c[i]!)])));
     console.log('\nstate hashes: ' + outs.map((o) => `${o.kind}=${o.record.finalStateHash.slice(0, 12)}`).join('  '));
     return 0;
@@ -138,6 +189,8 @@ async function main(): Promise<number> {
     case 'replay': return cmdReplay(a);
     case 'provider-test': return cmdProviderTest(a);
     case 'compare': return cmdCompare(a);
+    case 'org': return cmdOrg(a);
+    case 'fixture': return cmdFixture();
     default: throw new UsageError(`unknown command "${a.cmd}"`);
   }
 }

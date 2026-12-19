@@ -63,6 +63,7 @@ export function syntheticProjection(): DefenderProjection {
     recentOutcomes: [], failedApproaches: [], pendingVerifications: [],
     unresolvedIssues: [{ key: 'integrity:file-svc', targetId: 'file-svc', counter: 'integrity', sinceTick: 8, state: 'persisting', trend: 'falling', evidenceIds: ['ev-0001', 'ev-0002'] }],
     work: { completed: 10, blocked: 2, dropped: 0 },
+    traffic: {},
   };
 }
 

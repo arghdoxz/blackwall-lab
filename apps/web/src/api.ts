@@ -17,15 +17,43 @@ export interface Snapshot {
   assets: { id: string; label: string; kind: string; integrity: number; availability: number; restricted: boolean; quarantined: boolean; suspended: boolean }[];
   work: { completed: number; blocked: number; dropped: number };
   budgetRemaining: number;
+  traffic?: Record<string, number>;
+  stateHash?: string;
+}
+export interface OrgStaff { id: string; name: string; role: string; deptId: string; shift: { start: number; end: number }; onShift: boolean }
+export interface OrgJob { id: string; name: string; ownerId: string; deps: string[]; period: number; offset: number; due: boolean; completed: boolean; blocked: boolean }
+export interface OrgSummary {
+  name: string; kind: string; template: string; orgHash: string;
+  departments: { id: string; name: string }[]; staff: OrgStaff[]; jobs: OrgJob[];
+  counts: { departments: number; staff: number; assets: number; jobs: number; edges: number };
+}
+export interface GraphNode { id: string; upstream: string[]; downstream: string[]; status: 'ok' | 'flag' | 'degraded'; cause: string | null }
+export interface Lineage { parentRunId?: string; branchTick?: number; [k: string]: unknown }
+export type OrgChoice = { preset: 'first-contact' } | { preset: 'generated'; seed: number; size: number; template: string };
+export interface OrgPreview {
+  name: string; kind: string; template: string; orgHash: string;
+  range: { sizeMin: number; sizeMax: number; templates: string[] };
+  departments: number; staff: number; assets: number; assetsByKind: Record<string, number>; jobs: number; edges: number; sessions: number; maintenanceWindows: number;
+}
+export interface SaveSummary { id: string; label?: string; provenance?: 'local' | 'imported'; source?: string; defender?: string; parentId?: string; tick?: number; [k: string]: unknown }
+export interface FixtureStatus { supported: boolean; reason?: string; last: { status: 'passed' | 'failed' | 'blocked'; reason?: string; durationMs: number; nodeVersion: string } | null }
+export interface FixtureReport {
+  status: 'passed' | 'failed' | 'blocked'; reason?: string; nodeVersion: string; durationMs: number;
+  probe: { name: string; denied: boolean; detail: string }[]; routines: { name: string; ok: boolean; detail: string }[];
 }
 export interface RunView {
   id: string; seed: number; view: View; status: 'ready' | 'running' | 'complete' | 'stopped'; tick: number; episodeLength: number;
-  incidentStarted: boolean; defenderKind: DefenderKind; source: 'rules' | 'live' | 'mock'; origin: string; originLabel: string;
+  incidentStarted: boolean; defenderKind: DefenderKind; source: 'rules' | 'live' | 'mock' | 'imported'; provenance: 'local' | 'imported'; origin: string; originLabel: string;
   activity: 'idle' | 'step' | 'run' | 'retry'; decisionInFlight: boolean; decisionElapsedMs: number; lastLatencyMs: number | null; canRetry: boolean;
-  metrics: Metrics; events: TimelineEvent[]; snapshots: Snapshot[];
+  metrics: Metrics; events: TimelineEvent[];
+  /** Only the latest snapshot; older ones come from api.snapshot(). */
+  snapshots: Snapshot[]; snapshotTicks: number[];
   decisions: { tick: number; status: string; latencyMs: number; reason?: string }[];
   projection?: { objective: string; budget: { remaining: number; total: number }; unresolvedIssues: { key: string; targetId: string; state: string; trend: string }[]; failedApproaches: { action: string; targetId: string; detail: string }[] };
   spectator?: { hidden: unknown };
+  binding?: unknown;
+  org: OrgSummary; graph: GraphNode[]; traffic: Record<string, number>;
+  lineage: Lineage | null; parentId: string | null; loadedFrom: string | null;
   error: string | null; savedAs: string | null;
 }
 export interface CompareRow {
@@ -58,8 +86,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
   let json: unknown;
   try { json = JSON.parse(text); } catch { json = undefined; }
   if (!res.ok) {
-    const j = json as { error?: string; message?: string } | undefined;
-    throw new ApiError(res.status, j?.message ?? j?.error ?? `HTTP ${res.status}`);
+    const j = json as { error?: string; message?: string; reason?: string } | undefined;
+    throw new ApiError(res.status, j?.message ?? (j?.reason ? `${j.error}: ${j.reason}` : undefined) ?? j?.error ?? `HTTP ${res.status}`);
   }
   return json as T;
 }
@@ -67,8 +95,22 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
 export const api = {
   status: () => call<Status>('GET', '/api/status'),
   providerTest: (mockProvider: boolean) => call<ProviderTestResult>('POST', '/api/provider/test', { mockProvider }),
-  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider }),
+  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}) }),
+  orgPreview: (c: OrgChoice) => call<OrgPreview>('GET', `/api/orgs/preview?preset=${c.preset}${c.preset === 'generated' ? `&seed=${c.seed}&size=${c.size}&template=${encodeURIComponent(c.template)}` : ''}`),
+  save: (id: string, label?: string) => call<{ id: string }>('POST', `/api/runs/${id}/save`, label ? { label } : {}),
+  saves: () => call<{ saves: SaveSummary[] }>('GET', '/api/saves'),
+  load: (saveId: string) => call<{ id: string }>('POST', `/api/saves/${saveId}/load`),
+  branch: (id: string, atTick: number, defender: DefenderKind, mockProvider: boolean) => call<{ id: string; parentId: string }>('POST', `/api/runs/${id}/branch`, { atTick, defender, mockProvider }),
+  exportBlob: async (id: string): Promise<Blob> => {
+    const res = await fetch(`/api/runs/${id}/export`, { headers: { 'x-blackwall-session': token } });
+    if (!res.ok) throw new ApiError(res.status, `Export failed (HTTP ${res.status})`);
+    return res.blob();
+  },
+  importRecord: (record: unknown) => call<{ id: string; tick: number; status: string; orgHash: string }>('POST', '/api/import', record),
+  fixtureStatus: () => call<FixtureStatus>('GET', '/api/fixture/status'),
+  fixtureRun: () => call<FixtureReport>('POST', '/api/fixture/run'),
   action: (id: string, a: 'begin-incident' | 'step' | 'run-to-end' | 'stop' | 'retry') => call<unknown>('POST', `/api/runs/${id}/${a}`),
+  snapshot: (id: string, tick: number, view: View) => call<Snapshot>('GET', `/api/runs/${id}/snapshot?tick=${tick}&view=${view}`),
   run: (id: string, view: View) => call<RunView>('GET', `/api/runs/${id}?view=${view}`),
   compare: () => call<{ rows: CompareRow[] }>('GET', '/api/compare'),
   recordUrl: (id: string) => `/api/runs/${id}/record`,

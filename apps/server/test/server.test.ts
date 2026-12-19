@@ -48,11 +48,11 @@ beforeAll(async () => {
   writeFileSync(join(dist, 'index.html'), '<!doctype html><meta name="blackwall-session" content="__BLACKWALL_SESSION__"><div id="root"></div>');
   writeFileSync(join(dist, 'app.js'), 'console.log(1)');
   // A closed port for the "provider unreachable" cases.
-  const probe = await startServer({ port: 0, webDist: dist, runsDir: join(tmp, 'x') });
+  const probe = await startServer({ port: 0, webDist: dist, runsDir: join(tmp, 'x'), dataDir: join(tmp, 'datax') });
   closedPortUrl = `http://127.0.0.1:${probe.port}/v1`;
   await probe.close();
-  srv = await startServer({ port: 0, webDist: dist, runsDir: join(tmp, 'runs'), providerUrl: closedPortUrl });
-  slow = await startServer({ port: 0, webDist: dist, runsDir: join(tmp, 'runs-slow'), providerUrl: closedPortUrl, mockDelayMs: 1500 });
+  srv = await startServer({ port: 0, webDist: dist, runsDir: join(tmp, 'runs'), dataDir: join(tmp, 'data'), providerUrl: closedPortUrl });
+  slow = await startServer({ port: 0, webDist: dist, runsDir: join(tmp, 'runs-slow'), dataDir: join(tmp, 'data-slow'), providerUrl: closedPortUrl, mockDelayMs: 1500 });
 });
 afterAll(async () => {
   await srv?.close();
@@ -140,7 +140,9 @@ describe('run flow', () => {
     expect(cmp.json.rows.map((r: any) => r.defender)).toContain('playbook');
     expect((await api(srv, 'POST', `/api/runs/${id}/step`)).status).toBe(409);
     // before/after snapshots exist for every tick
-    expect(done.snapshots.length).toBeGreaterThan(30);
+    expect(done.snapshotTicks.length).toBeGreaterThan(30);
+    expect(done.snapshots).toHaveLength(1);
+    expect((await api(srv, 'GET', `/api/runs/${id}/snapshot?tick=12`)).json.tick).toBe(12);
   });
 
   it('step is async and steps do not overlap (409 while busy)', async () => {
@@ -149,6 +151,21 @@ describe('run flow', () => {
     await api(slow, 'POST', `/api/runs/${id}/run-to-end`);
     expect((await api(slow, 'POST', `/api/runs/${id}/step`)).status).toBe(409);
     expect((await api(slow, 'POST', `/api/runs/${id}/begin-incident`)).status).toBe(409);
+    await api(slow, 'POST', `/api/runs/${id}/stop`);
+    await waitIdle(slow, id);
+  });
+
+  it('export and record answer 409 run_busy while a step/run is in flight; retry answers 409 nothing_to_retry when not retryable', async () => {
+    const id = (await api(slow, 'POST', '/api/runs', { seed: 42, defender: 'model', mockProvider: true })).json.id as string;
+    await api(slow, 'POST', `/api/runs/${id}/begin-incident`);
+    expect((await api(slow, 'POST', `/api/runs/${id}/retry`)).status).toBe(409);
+    expect((await api(slow, 'POST', `/api/runs/${id}/retry`)).json.error).toBe('nothing_to_retry');
+    await api(slow, 'POST', `/api/runs/${id}/run-to-end`);
+    for (const p of ['export', 'record']) {
+      const r = await api(slow, 'GET', `/api/runs/${id}/${p}`);
+      expect(r.status, p).toBe(409);
+      expect(r.json.error).toBe('run_busy');
+    }
     await api(slow, 'POST', `/api/runs/${id}/stop`);
     await waitIdle(slow, id);
   });

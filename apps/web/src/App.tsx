@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityFeed, OrgPanel, OrgPicker, type OrgPick } from './Org';
+import { FixturePanel, SavesPanel } from './Saves';
+import { useSnapshots } from './snapshots';
 import { api, ApiError, type CompareRow, type DefenderKind, type ProviderTestResult, type RunView, type Snapshot, type Status, type TimelineEvent, type View } from './api';
 
 const DEFENDERS: { value: DefenderKind; label: string }[] = [
@@ -44,6 +47,7 @@ export function App() {
   const [compare, setCompare] = useState<CompareRow[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [orgPick, setOrgPick] = useState<OrgPick>({ choice: { preset: 'first-contact' }, error: null });
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -73,8 +77,9 @@ export function App() {
   const start = async () => {
     const s = Number(seed);
     if (!Number.isInteger(s) || s < 0 || s > 4294967295) return setErr('Seed must be a whole number from 0 to 4294967295.');
+    if (orgPick.error || !orgPick.choice) return setErr(orgPick.error ?? 'Choose a valid organization.');
     try {
-      const r = await api.createRun(s, defender, useMock);
+      const r = await api.createRun(s, defender, useMock, orgPick.choice);
       setRunId(r.id); setSelected(null); setErr(null);
       setRun(await api.run(r.id, viewRef.current));
     } catch (e) { setErr(msg(e)); }
@@ -84,14 +89,7 @@ export function App() {
     try { setTest(await api.providerTest(useMock)); } catch (e) { setErr(msg(e)); }
     setTesting(false);
   };
-  const download = async () => {
-    if (!runId) return;
-    const rec = await api.record(runId);
-    const url = URL.createObjectURL(new Blob([JSON.stringify(rec, null, 2)], { type: 'application/json' }));
-    const a = document.createElement('a');
-    a.href = url; a.download = `blackwall-run-${runId}.json`; a.click();
-    URL.revokeObjectURL(url);
-  };
+  const switchRun = (id: string) => { setRunId(id); setSelected(null); setErr(null); };
 
   const finished = run ? run.status === 'complete' || run.status === 'stopped' : false;
   const can = {
@@ -103,7 +101,7 @@ export function App() {
   };
   const events = run ? run.events.filter((e) => showAll || DECISION_TYPES.has(e.type)) : [];
   const sel = run && selected !== null ? run.events.find((e) => e.seq === selected) ?? null : null;
-  const scenarioLabel = view === 'observer' && run ? 'First Contact' : 'scenario hidden from defender';
+  const scenarioLabel = view === 'observer' && run ? run.org.name : 'scenario hidden from defender';
 
   return (
     <div className="app">
@@ -116,7 +114,7 @@ export function App() {
       <main className="grid">
         <section aria-labelledby="h-setup" className="panel">
           <h2 id="h-setup">Run setup</h2>
-          <p className="muted">Scenario: <strong>First Contact</strong> (fixed)</p>
+          <OrgPicker disabled={busy} onChange={setOrgPick} />
           <label>Seed <input inputMode="numeric" value={seed} onChange={(e) => setSeed(e.target.value)} disabled={busy} /></label>
           <label>Defender
             <select value={defender} onChange={(e) => setDefender(e.target.value as DefenderKind)} disabled={busy}>
@@ -155,7 +153,6 @@ export function App() {
             <button onClick={() => void act(() => api.action(runId!, 'run-to-end'))} disabled={!can.runEnd}>Run to end</button>
             <button className="danger" onClick={() => void act(() => api.action(runId!, 'stop'))} disabled={!can.stop}>Stop</button>
             <button onClick={() => void act(() => api.action(runId!, 'retry'))} disabled={!can.retry}>Retry decision</button>
-            <button onClick={() => void download()} disabled={!runId}>Export record</button>
           </div>
           <div className="row status" aria-live="polite">
             {!run && <span className="muted">No run yet. Press Start.</span>}
@@ -164,7 +161,7 @@ export function App() {
               <span>Tick {run.tick}/{run.episodeLength}</span>
               <span className="pill">{run.status === 'complete' ? '■ complete' : run.status === 'stopped' ? '■ stopped (frozen)' : busy ? '▶ running' : '❙❙ ready'}</span>
               <span className="pill">{run.incidentStarted ? '▲ incident active' : '● normal operations'}</span>
-              <span>Origin: <strong>{run.originLabel}</strong> {run.source === 'mock' && <span className="tag mock">MOCK</span>}{run.source === 'live' && <span className="tag live">LIVE</span>}</span>
+              <span>Origin: <strong>{run.originLabel}</strong> {run.source === 'mock' && <span className="tag mock">MOCK</span>}{run.source === 'live' && <span className="tag live">LIVE</span>}{run.source === 'imported' && <span className="tag mock">imported (unverified telemetry)</span>}</span>
               {run.lastLatencyMs !== null && <span>Last decision: {run.lastLatencyMs} ms</span>}
               {run.decisionInFlight && <span className="pill wait" role="status">⏳ waiting for model… {Math.floor(run.decisionElapsedMs / 1000)}s</span>}
             </>}
@@ -181,6 +178,9 @@ export function App() {
           </div>
           {run?.error && <p className="bad">Run error: {run.error}</p>}
         </section>
+
+        {run && <ActivityFeed run={run} />}
+        {run && <OrgPanel run={run} />}
 
         <section aria-labelledby="h-assets" className="panel">
           <h2 id="h-assets">Assets {view === 'observer' && <span className="tag obs">OBSERVER</span>}</h2>
@@ -231,8 +231,11 @@ export function App() {
               </tbody>
             </table>
           </div>
-          {sel && run && <EventDetail event={sel} snaps={run.snapshots} />}
+          {sel && run && <EventDetail event={sel} run={run} />}
         </section>
+
+        <SavesPanel run={run} runId={runId} busy={busy} selectedTick={sel ? sel.tick : null} useMock={useMock} onSwitch={switchRun} />
+        <FixturePanel />
 
         <section aria-labelledby="h-cmp" className="panel wide">
           <h2 id="h-cmp">Compare — latest completed run per defender</h2>
@@ -280,8 +283,9 @@ function AssetList({ snap }: { snap: Snapshot | undefined }) {
   );
 }
 
-function EventDetail({ event, snaps }: { event: TimelineEvent; snaps: Snapshot[] }) {
-  const byTick = new Map(snaps.map((s) => [s.tick, s]));
+function EventDetail({ event, run }: { event: TimelineEvent; run: RunView }) {
+  const wanted = useMemo(() => [Math.max(0, event.tick - 1), event.tick], [event.tick]);
+  const byTick = useSnapshots(run, wanted);
   const before = byTick.get(Math.max(0, event.tick - 1));
   const after = byTick.get(event.tick);
   const changes: string[] = [];

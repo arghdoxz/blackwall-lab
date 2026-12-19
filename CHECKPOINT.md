@@ -1,18 +1,14 @@
 # Checkpoint
 
-- **Active phase:** 01 is complete. Next is 02, which has not started.
-- **Objective just completed:** the first playable model loop and the live Basalt comparison gate.
-- **Plan used:** core, providers and CLI, then server, web and launcher, then live tests, an independent review, fixes and docs.
-- **Completed:** everything in the Phase 01 acceptance list. See docs/verification.md.
-- **Partially implemented:** none.
-- **Outstanding:**
-  - Re-drive the UI in a browser after the post-review fixes (optional sanity check).
-  - Test START-LAB's browser auto-open path.
-- **Modified/created this session:**
-  - `packages/*`, `apps/*`
-  - Root `package.json`, `package-lock.json`, tsconfigs, `vitest.config.ts`, `.gitignore`
-  - `config/local.example.json`, `START-LAB.bat`
-  - `RUNBOOK.md`, `HANDOVER.md`, `docs/verification.md`, `CHECKPOINT.md`
-- **Verification:** `npm test` passed 46/46. Typecheck and build are clean. Live provider-test, compare and replay passed.
-- **Git:** local repository on `main`. Commits are `ad52561` (brief, prompts, instructions) and `bb8c10e` (Phase 01), and the annotated tag `phase-01-verified` marks `bb8c10e`. There is no remote. See docs/version-control.md.
-- **Resume:** run `npm ci`, then `npm test`, then `npx blackwall compare --seed 42 --defenders none,playbook,adaptive`. Then follow prompts/02.txt.
+- **Active phase:** 02, Living organization. It is **complete**: the gate passed and was committed and tagged `phase-02-verified`.
+- **Next phase:** 03. It has not started. Begin it in a fresh Plan Mode session with prompts/03.txt.
+- **Uncommitted work:** none expected after the Phase 02 commit. Check with `git status --short`.
+- **Verification:**
+  - `npm test` passes 139/139 (11 files) on Node 26.15.1, and `npm run build` is clean.
+  - The live Basalt run, the fixture and the browser drive all passed.
+  - Evidence is in docs/verification.md under "Phase 02".
+- **Blockers:** none.
+- **Continuation commands:**
+  - `npm ci && npm test && npm run build`
+  - `npx blackwall compare --seed 42 --defenders none,playbook,adaptive`, which should give 28/25/68.
+  - `npx blackwall fixture`
