@@ -31,20 +31,11 @@ Stream C: apps/web/src/story.ts, spectator/*, pages/*, Org.tsx (card picker), sh
 - B2 (cinematic polish): guardian scale constant ~1 with screen-space beacon and reaction halo, district badges and impostor LOD by viewport coverage, packets on bundled ribbons, distance-scaled effects and light shafts, light-theme materials, director dedupe; unit tests 212 pass, typecheck clean, 200 assets 48 draw calls and Balanced p95 33.4 ms; screenshots in exports/phase06b/wip-B2; test:cinematic reaches 2D selection step then fails on a shell/map selector owned by stream C (not 3D).
 
 ## Next exact task
-**Update:** C and B2 are done, all four gates are green, and the C and B2 work is uncommitted. Two agents are now running:
-- Polish: overlay safe-area framing, honest residual-disruption wording in Results and the end narration, storyboard glyph overlap, and setup preview tiles.
-- Stream D: `tools/phase06b-browser.ts` plus `test:visual`, writing to `exports/phase06b/after/`.
+Phase 06B is complete. The final gates passed on the final tree:
+- 222 unit tests;
+- build;
+- `test:e2e` and `test:cinematic`;
+- `test:visual` (recording run): 96 pass, 0 fail, 3 skip;
+- First Contact compare 28/25/68.
 
-After both, make milestone commit 2, review the after shots, update docs, and make the final commit.
-
-Previous: milestone 1 is committed (`73a09b8`, stages 1–3 and 5–8). Two streams ran:
-- Stream C: Spectator story overlays, storyboard 2D, presentation mode, and the Setup and Results pages.
-- Stream B2: cinematic polish, covering guardian scale, district badges at 200 assets, bundled packets, reaction legibility, light theme and director exercise.
-
-After both, run Stream D: `tools/phase06b-browser.ts` (`test:visual`) with the after matrix, the recording and metrics. Then review, update docs, and make the final commit.
-
-## Continuation commands
-- `npm.cmd test`
-- `npm.cmd run build`
-- `npm.cmd run test:e2e`
-- `npm.cmd run test:cinematic`
+Docs are updated and the work is committed and tagged `phase-06b-verified`. Next is Phase 07: see `HANDOVER.md`, "Next exact task".

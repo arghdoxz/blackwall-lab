@@ -62,6 +62,7 @@ export default function CinematicView(props: Props) {
   const [directorView, setDirectorView] = useState<DirectorView>({ enabled: director, manual: false, shot: null });
   const [reaction, setReaction] = useState<ReactionView | null>(null);
   const emote = useRef<HTMLSpanElement>(null);
+  const [reactionLog, setReactionLog] = useState('');
   const lastTick = useRef<{ run: string; tick: number } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
@@ -177,7 +178,8 @@ export default function CinematicView(props: Props) {
     const lite = new Map(snapshot.assets.map(asset => [asset.id, { id: asset.id, label: asset.label, integrity: asset.integrity, availability: asset.availability }]));
     const prior = before?.tick === currentTick - 1 ? new Map(before.assets.map(asset => [asset.id, { id: asset.id, label: asset.label, integrity: asset.integrity, availability: asset.availability }])) : undefined;
     const adaptationNow = Boolean(snapshot.adaptationVerified && before?.tick === currentTick - 1 && before.adaptationVerified === false);
-    const reactions = reactionsForTick({ tick: currentTick, events: run.events, assets: lite, before: prior, workDropped: snapshot.work.dropped, beforeWorkDropped: before?.work.dropped, adaptationNow });
+    const reactions = reactionsForTick({ tick: currentTick, events: run.events, assets: lite, before: prior, workDropped: snapshot.work.dropped, beforeWorkDropped: before?.work.dropped });
+    setReactionLog(`t${currentTick}:${reactions.map(r => r.kind).join(',')}`);
     const beats = beatsForTick(run.events, currentTick, id => lite.has(id), { now: adaptationNow, targetId: frame.stage.adaptedTarget });
     stage.current?.react(reactions, beats);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -195,6 +197,27 @@ export default function CinematicView(props: Props) {
   useEffect(() => {
     stage.current?.label(labelAsset, tag.current);
   }, [labelAsset, layout, quality, light, failure]);
+
+  // Keyboard: O = Overview, G = Follow guardian (same behaviour as the buttons). Only on the visible Simulation route.
+  const keyRef = useRef({ spectator, director, following });
+  keyRef.current = { spectator, director, following };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'o' && key !== 'g') return;
+      const el = e.target as HTMLElement | null;
+      if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return;
+      if (!document.querySelector('.sim[data-active="true"]') || !stage.current) return;
+      const k = keyRef.current;
+      if (key === 'o') { setFollowing(false); stage.current.overview(); return; }
+      const next = !k.following;
+      if (k.spectator && next && k.director) { setDirector(false); setTimeout(() => setFollowing(true), 0); return; }
+      setFollowing(next);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   if (failure) return <div className="cinematic-fallback">
     <div className="panel cinematic-notice" role="status"><span>{failure} The network map is active.</span>
@@ -278,7 +301,7 @@ export default function CinematicView(props: Props) {
   const glyph: GuardianGlyphState = rawGuardian === 'observing' ? 'investigating' : rawGuardian === 'awaitingVerification' ? 'verifying' : rawGuardian;
   const emoteGlyph = reaction?.emote ? reaction.emote as GuardianEmote : undefined;
   return <section className={`cinematic panel${fill || spectator ? ' fill' : ''}${spectator ? ' spectator-stage' : ''}`} data-testid="cinematic-view" data-tick={snapshot?.tick}
-    data-guardian={frame?.guardian.state} data-reaction={reaction?.kind ?? ''} data-emote={reaction?.emote ?? ''} data-director={directorView.enabled ? (directorView.manual ? 'manual' : directorView.shot ?? 'overview') : 'off'} data-asset={selected ?? ''} data-reduced={reduced} data-quality={quality}
+    data-guardian={frame?.guardian.state} data-reaction={reaction?.kind ?? ''} data-reaction-log={reactionLog} data-emote={reaction?.emote ?? ''} data-director={directorView.enabled ? (directorView.manual ? 'manual' : directorView.shot ?? 'overview') : 'off'} data-asset={selected ?? ''} data-reduced={reduced} data-quality={quality}
     data-opposition={frame?.incidents.filter(item => item.privileged).length} data-suspended={fastRun} aria-label="3D terrarium">
     {!spectator && <div className="cinematic-toolbar">
       <div className="cinematic-name"><h2>Terrarium</h2><small>{layout.districts.length} districts · {layout.assets.length} assets</small></div>

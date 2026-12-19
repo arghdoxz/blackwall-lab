@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import type { RunView, Snapshot } from '../api';
 import { GuardianGlyph, type GuardianEmote, type GuardianGlyphState } from '../design/GuardianGlyph';
 import { Icon, assetIconFor } from '../design/icons';
-import { controlWord, type Story } from '../story';
+import { controlWord, districtHealth, type Story } from '../story';
 
 type Asset = Snapshot['assets'][number];
 const HEALTHY = 90;
@@ -54,18 +54,23 @@ export function Storyboard({ run, snapshot, story, glyph, emote, assetId, onSele
     <div className="sb-scroll">
       <div className="sb-grid" ref={grid}>
         {districts.map((district) => {
-          const hit = district.assets.filter((a) => affected.has(a.id) || health(a) < HEALTHY);
+          const hit = district.assets.filter((a) => health(a) < HEALTHY);
+          const summary = districtHealth(district.assets, affected);
+          const notable = summary.controlled + summary.recovered > 0;
+          const calm = district.assets.filter((a) => health(a) >= HEALTHY && (affected.has(a.id) || controlsOf(a).length));
           const controlled = district.assets.filter((a) => controlsOf(a).length);
           const many = district.assets.length > 12;
-          const shown = many ? hit.slice(0, 6) : district.assets;
+          const shown = many ? [...hit, ...calm].slice(0, 6) : district.assets;
           const kinds = many ? [...district.assets.reduce((m, a) => m.set(assetIconFor(a.kind, a.id), (m.get(assetIconFor(a.kind, a.id)) ?? 0) + 1), new Map<string, number>())] : [];
-          return <article key={district.id || 'other'} className="sb-tile" data-affected={hit.length > 0} data-controlled={controlled.length > 0} data-district={district.id}
+          return <article key={district.id || 'other'} className="sb-tile" data-affected={hit.length > 0} data-recovering={hit.length === 0 && notable} data-controlled={controlled.length > 0} data-district={district.id}
             ref={(node) => { if (node) tiles.current.set(district.id, node); else tiles.current.delete(district.id); }}>
             <header>
               <h3>{district.name}</h3>
               {hit.length > 0
                 ? <span className="sb-flag" data-tone="threat"><svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M12 3.500 21.500 20h-19z" fill="currentColor" /></svg>{hit.length} affected</span>
-                : <span className="sb-flag" data-tone="healthy"><svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>Calm</span>}
+                : notable
+                  ? <span className="sb-flag" data-tone="control">{summary.controlled > 0 ? `${summary.controlled} under control` : 'recovered'}</span>
+                  : <span className="sb-flag" data-tone="healthy"><svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="currentColor" /></svg>Calm</span>}
             </header>
             {many && <ul className="sb-kinds" aria-label="Asset kinds">{kinds.map(([icon, count]) => <li key={icon} title={`${count} ${icon}`}><Icon name={icon as 'service'} size={14} />{count}</li>)}</ul>}
             <ul className="sb-assets">
@@ -80,7 +85,7 @@ export function Storyboard({ run, snapshot, story, glyph, emote, assetId, onSele
                   {controls.map((control) => <span key={control} className="sb-badge" data-control={control}><Icon name={CONTROL_ICON[control]} size={10} /><span className="visually-hidden">{controlWord(control)}</span></span>)}
                 </button></li>;
               })}
-              {many && hit.length > shown.length && <li className="sb-more">+{hit.length - shown.length} more affected</li>}
+              {many && hit.length + calm.length > shown.length && <li className="sb-more">+{hit.length + calm.length - shown.length} more {hit.length > shown.length ? 'affected' : 'under watch'}</li>}
             </ul>
           </article>;
         })}

@@ -76,7 +76,7 @@
 .app.spectator .drawer { top: 0; z-index: calc(var(--z-overlay) + 5); }
 .app.spectator .dock .replay-bar { padding-block: 2px; }
 .app.spectator .dock .console-controls { padding-block: 3px; }
-.app.spectator .cinematic-notice { position: absolute; z-index: calc(var(--z-overlay) + 1); top: 54px; left: 50%; transform: translateX(-50%); margin: 0; }
+.app.spectator .cinematic-notice { position: absolute; z-index: calc(var(--z-overlay) + 1); top: auto; bottom: 16px; right: 16px; left: auto; transform: none; margin: 0; max-width: min(560px, calc(100% - 580px)); }
 .app.spectator .cinematic-fallback { position: absolute; inset: 0; }
 
 /* Storyboard map */
@@ -91,7 +91,7 @@
 .sb-tile header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 .sb-tile h3 { margin: 0; font-size: var(--text-md); }
 .sb-flag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-2xs); font-weight: 700; letter-spacing: .03em; padding: 1px 7px; border-radius: var(--radius-pill); border: 1px solid currentColor; white-space: nowrap; }
-.sb-flag[data-tone=threat] { color: var(--c-threat); background: var(--c-threat-bg); } .sb-flag[data-tone=healthy] { color: var(--c-healthy); background: var(--c-healthy-bg); }
+.sb-flag[data-tone=threat] { color: var(--c-threat); background: var(--c-threat-bg); } .sb-flag[data-tone=healthy] { color: var(--c-healthy); background: var(--c-healthy-bg); } .sb-flag[data-tone=control] { color: var(--c-investigate); background: color-mix(in srgb, var(--c-investigate) 14%, transparent); }
 .sb-assets, .sb-kinds { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
 .sb-kinds { margin-bottom: 6px; } .sb-kinds li { display: flex; align-items: center; gap: 3px; font-size: var(--text-xs); color: var(--c-text-2); padding: 1px 6px; border-radius: var(--radius-pill); background: var(--c-raised); }
 .sb-asset { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 8px; border-radius: var(--radius-pill); font-size: var(--text-xs); background: var(--c-surface); border: 1px solid var(--c-line); color: var(--c-text); }

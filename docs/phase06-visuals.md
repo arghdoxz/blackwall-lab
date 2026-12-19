@@ -16,3 +16,17 @@ All runtime artwork is procedural and uses project-authored geometry, styles, an
 - Minimal uses simplified geometry, fewer actors and particles, and a 30 FPS ceiling. Balanced adds curved geometry, projected contact shadows, and a 45 FPS ceiling. Cinematic allows more moving detail, nearer high-detail geometry, and 60 FPS. Each accepts a lower user cap. Adaptive resolution responds to missed frame budgets.
 - Instancing keeps repeated geometry to a bounded set of draw calls. Large organizations replace rounded detail at distance. The render loop suspends while offscreen, hidden, or running the unattended turn-mode fast path. Reduced motion retains static visual markers and redraws on demand. [Three.js instancing](https://threejs.org/docs/pages/InstancedMesh.html) · [Demand rendering](https://threejs.org/manual/pages/rendering-on-demand.html)
 - Browser measurements report frame intervals and CPU render submission time separately. `JSHeapUsedSize` is the measured JavaScript heap. The driver and device choose the actual adapter. RTX 4050 readings from `nvidia-smi` are device-wide and do not measure Intel WebGL memory. See the observed data in `docs/verification.md` before comparing presets.
+
+## Phase 06B overhaul
+
+[`brief/VISUAL-DESIGN.md` §14](../brief/VISUAL-DESIGN.md) summarises the approved design, and [`docs/phase06b-plan.md`](phase06b-plan.md) holds the plan.
+
+- **Workspace.** It follows desktop tool conventions: a rail, a dominant canvas, a docked inspector and a timeline dock. The layout follows the existing Linear and Grafana references above. No new references, assets or dependencies were added.
+- **Iconography.** All icons and the guardian portrait are authored inline SVG (`apps/web/src/design/icons.tsx` and `GuardianGlyph.tsx`).
+- **Dome.** It is a project-authored `ShaderMaterial` with a fresnel rim, a hex pattern and a scan wave. It is decorative and labelled as such.
+- **Local controls.** Ring fences, hex bubbles and crystals mark local controls and are driven by snapshot booleans.
+- **Evidence.**
+  - Before and after screenshots are in `exports/phase06b/before/` and `exports/phase06b/after/`.
+  - The First Contact replay recording is `exports/phase06b/after/first-contact-replay.mp4`.
+  - Gate results are in `exports/phase06b/after/gate-results.json`.
+  - See `docs/verification.md` (Phase 06B) for measurements and acceptance status.

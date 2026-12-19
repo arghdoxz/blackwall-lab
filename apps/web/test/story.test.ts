@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Snapshot, TimelineEvent } from '../src/api';
-import { computeStory, glyphForStory, type StoryInput, type StoryRun } from '../src/story';
+import { computeStory, districtHealth, glyphForStory, type StoryInput, type StoryRun } from '../src/story';
 
 const ev = (seq: number, tick: number, type: string, data: Record<string, unknown> = {}): TimelineEvent => ({ seq, tick, type, data });
 const asset = (id: string, extra: Partial<Snapshot['assets'][number]> = {}): Snapshot['assets'][number] =>
@@ -116,5 +116,17 @@ describe('scope', () => {
     const defender = computeStory(input([...hidden, ...timeline], 6));
     expect(observer.observerNote).toMatch(/^Observer only:/);
     expect({ ...observer, observerNote: null }).toEqual(defender);
+  });
+});
+
+describe('district health counts', () => {
+  const asset = (id: string, over: Record<string, unknown> = {}) => ({ id, integrity: 100, availability: 100, ...over });
+  it('counts only assets that are damaged now as affected; controls and recoveries are separate', () => {
+    const assets = [asset('a', { integrity: 70 }), asset('b', { suspended: true }), asset('c'), asset('d', { availability: 89 })];
+    expect(districtHealth(assets, new Set(['a', 'b', 'c']))).toEqual({ affected: 2, controlled: 1, recovered: 1, total: 4 });
+  });
+  it('reports no affected assets once everything has recovered, even if touched earlier', () => {
+    const assets = [asset('a'), asset('b', { restricted: true })];
+    expect(districtHealth(assets, new Set(['a', 'b']))).toMatchObject({ affected: 0, controlled: 1, recovered: 1 });
   });
 });

@@ -1,6 +1,6 @@
 # Current project state
 
-**Phase 06 passed its Windows Chrome gate. Phase 07, Research Bench, is next.** See `docs/verification.md` for the 2D and 3D gates, rendering measurements, and live inference limitation.
+**Phase 06B (Cyberpunk Terrarium overhaul) passed its Windows Chrome gates with mock and rules only. Phase 07, Research Bench, is next.** `docs/verification.md` (Phase 06B) has the acceptance status, render measurements and the live-inference limitation. `brief/VISUAL-DESIGN.md` §14 records the approved design.
 
 | Phase | Status |
 |---|---|
@@ -10,6 +10,7 @@
 | 04 Defender and provider harness | Done. Role traces, results and replay verified with fake providers and bounded live Basalt calls. |
 | 05 Interactive operations console | Done. Browser automation verified navigation, incident graph changes, pause, assistance, branching, export and exact replay. |
 | 06 Cinematic 3D | Done. Shared 2D/3D selection and replay, scoped animated terrarium, fallback and graphics controls verified in Chrome. |
+| 06B Terrarium overhaul | Done. Desktop workspace, distinct Operator and Spectator modes, story narration, guardian reactions, director, and Setup and Results pages. Verified by `test:visual` (96 pass, 0 fail; skips are unit-covered or recording-only). |
 | 07–08 | Pending. |
 
 ## Environment change (Phase 02)
@@ -69,6 +70,7 @@ tools/bench-org.ts  size/time/prompt benchmark
 ## Commands
 - **Setup and start:** `START-LAB.bat`. Without it, run `npm ci`, then `npm run build`, then `npm start` (http://127.0.0.1:5317/).
 - **Tests:** `npm.cmd test`, `npm.cmd run build`, then `npm.cmd run test:e2e`. The browser suite uses a disposable Chrome or Edge profile and needs no Basalt. Screenshots and the downloaded test record are under `exports/phase05-browser/`.
+- **Workspace gate:** `npm.cmd run test:visual` writes to `exports/phase06b/after/` (screenshot matrix, gate-results.json, render metrics, and the optional recording with `BLACKWALL_RECORD_DEMO=1`).
 - **Cinematic gate:** `npm.cmd run test:cinematic`. Screenshots, the optional recording, and render metrics go to `exports/phase06-browser/`. `RUNBOOK.md` has the First Contact walkthrough and recording switch.
 - **Org:** `npx blackwall org --seed 7 --size 50 --template finance`.
 - **Run:**
@@ -96,6 +98,14 @@ tools/bench-org.ts  size/time/prompt benchmark
 - **Historical record:** `runs/gen50.json` has a pre-existing organization hash mismatch. The other three records present at recovery replayed.
 - **Browser automation:** The command sandbox prevented Chrome’s GPU process from starting on this Windows host. Running the gate with Chrome’s usual renderer sandbox through approved command escalation worked. Chrome 159 was used. Edge remains a supported fallback path in the runner.
 - **Phase 06 graphics and inference:** Chrome chose Intel UHD/D3D11. Render metrics cover 50 and 200 assets. A 1,000-asset scene was rendered and navigated. RTX-specific rendering memory and concurrent live inference remain unverified. The Basalt model-list request was refused on loopback.
+- **Phase 06B visuals:**
+  - No bloom pass.
+  - Guardian eye shapes read only in close-up.
+  - Setup previews and scenario descriptions are schematic.
+  - At 1× speed the t11 ✗→↻ reaction sequence is cut short by the next tick.
+  - `test:cinematic` had one unexplained pointer-pick flake that passed on rerun.
+  - Raw CDP heap readings swing with GC timing; use the post-GC value.
+  - The web app layout lives in `apps/web/src/shell/`, with `pages/`, `spectator/`, `design/` and `story.ts`. `useConsole.ts` owns all app state.
 - **Launcher:**
   - Pressing Ctrl+C in the .bat triggers cmd's "Terminate batch job" prompt.
   - START-LAB auto-open was exercised (the server ran with `BLACKWALL_OPEN=1` and served the UI), but the default-browser window itself was not observed by automation.
@@ -113,5 +123,6 @@ Start Phase 07 with `prompts/07.txt` and `brief/PHASES.md` §07. Inventory curre
 - `npx blackwall fixture`.
 - `npm.cmd run test:e2e` with the seed 42 assisted branch and offline replay, slow mock inference, and 200-asset map drill-down.
 - `npm.cmd run test:cinematic` with snapshot fidelity, 3D navigation, visibility, replay and WebGL fallback.
+- `npm.cmd run test:visual` with workspace layout, scope, 3D-on vs 3D-off determinism and reactions.
 
 No approvals are pending. Phase 06 provider coverage used a delayed mock. Earlier live evidence remains in `docs/verification.md`.

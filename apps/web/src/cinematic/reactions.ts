@@ -65,7 +65,23 @@ const targetOf = (event: TimelineEvent) => {
   return decision?.targetId ?? event.data.targetId ?? event.data.assetId;
 };
 const disruptive = (action: unknown) => ['restrict', 'quarantine', 'suspend', 'restore', 'release'].includes(String(action));
-export const isDefenderVisible = (event: TimelineEvent) => defenderSceneEvents.has(event.type);
+/**
+ * "Adaptation selected": a recorded, accepted, non-passive decision made after an earlier check or restore failed and
+ * before anything passed. Same rule the Results page and Intelligence panel use for their Adaptation label.
+ */
+export function isAdaptationDecision(events: readonly TimelineEvent[], decision: TimelineEvent): boolean {
+  if (decision.type !== 'decision_accepted') return false;
+  const action = actionOf(decision);
+  if (action === 'wait' || action === 'inspect') return false;
+  let failedBefore = false;
+  for (const event of events) {
+    if (event.seq >= decision.seq) break;
+    if (event.type === 'verification_failed' || event.type === 'restore_failed') failedBefore = true;
+    else if (event.type === 'verification_passed' || event.type === 'restore_completed') failedBefore = false;
+  }
+  return failedBefore;
+}
+export const isDefenderVisible =(event: TimelineEvent) => defenderSceneEvents.has(event.type);
 
 /** Events the guardian could legitimately know about at this tick. */
 export function scopedEventsAt(events: readonly TimelineEvent[], tick: number, assets: ReadonlyMap<string, unknown>) {
@@ -107,9 +123,11 @@ export function reactionsForTick(ctx: ReactionContext): Reaction[] {
     }
   }
   if ((ctx.workDropped ?? 0) > (ctx.beforeWorkDropped ?? ctx.workDropped ?? 0)) out.push(make('wince', 'Some work was dropped', null, null));
+  const adapted: TimelineEvent[] = [];
   for (const event of seen(['decision_accepted'])) {
     const id = target(event);
     if (actionOf(event) === 'inspect') out.push(make('investigate', `Inspecting ${name(id)}`, id, event.seq));
+    else if (isAdaptationDecision(ctx.events, event)) adapted.push(event);
     else if (disruptive(actionOf(event))) out.push(make('execute', `Applying ${String(actionOf(event))} to ${name(id)}`, id, event.seq));
   }
   for (const event of seen(['decision_rejected'])) {
@@ -126,7 +144,11 @@ export function reactionsForTick(ctx: ReactionContext): Reaction[] {
     const id = target(event);
     out.push(make('verifyFailed', `The response at ${name(id)} did not hold`, id, event.seq));
   }
-  if (ctx.adaptationNow) out.push(make('adapt', 'Trying a different response', null, null));
+  for (const event of adapted) {
+    const id = target(event);
+    out.push(make('adapt', `Trying a different response: ${String(actionOf(event))} ${name(id)}`, id, event.seq));
+  }
+  if (ctx.adaptationNow && !adapted.length) out.push(make('adapt', 'Trying a different response', null, null));
   for (const event of seen(['restore_completed'])) {
     const id = target(event);
     out.push(make('restore', `${name(id)} restoration recorded`, id, event.seq));
@@ -137,8 +159,19 @@ export function reactionsForTick(ctx: ReactionContext): Reaction[] {
   }
   if (seen(['run_frozen']).length) out.push(make('frozen', 'Run frozen', null, current.find((event) => event.type === 'run_frozen')?.seq ?? null));
   // Best first, then stable by recorded order so replay is identical.
-  return out.map((reaction, index) => ({ reaction, index }))
+  const sorted = out.map((reaction, index) => ({ reaction, index }))
     .sort((a, b) => b.reaction.priority - a.reaction.priority || a.index - b.index).map(({ reaction }) => reaction);
+  // Story order: an adaptation is the answer to a failure, so it plays right after the failure it follows.
+  const lastFail = sorted.reduce((at, r, i) => (r.kind === 'verifyFailed' ? i : at), -1);
+  const firstAdapt = sorted.findIndex((r) => r.kind === 'adapt');
+  if (lastFail > firstAdapt && firstAdapt >= 0) {
+    const adaptations = sorted.filter((r) => r.kind === 'adapt');
+    const rest = sorted.filter((r) => r.kind !== 'adapt');
+    const at = rest.reduce((i, r, n) => (r.kind === 'verifyFailed' ? n : i), -1) + 1;
+    rest.splice(at, 0, ...adaptations);
+    return rest;
+  }
+  return sorted;
 }
 
 export interface AmbientContext {
@@ -172,12 +205,15 @@ export function ambientReaction(ctx: AmbientContext): Reaction | null {
 export const uiReaction = (kind: 'glance' | 'wave', target: string | null, label?: string): Reaction =>
   make(kind, kind === 'wave' ? 'Hello (interface feedback)' : `Looking at ${label ?? 'the selected asset'} (interface feedback)`, target, null, true);
 
-export interface ActiveReaction { reaction: Reaction; start: number; end: number; phase: number }
+/** Seconds the lead beat of a multi-beat tick plays before the next one starts. */
+export const SEQUENCE_LEAD = 1.2;
+
+export interface ActiveReaction{ reaction: Reaction; start: number; end: number; phase: number }
 
 /** Priority queue on a caller-supplied clock (seconds). The clock makes identical inputs give identical output. */
 export class ReactionQueue {
   private active: { reaction: Reaction; start: number; end: number } | null = null;
-  private waiting: { reaction: Reaction; expires: number }[] = [];
+  private waiting: { reaction: Reaction; expires: number; sequenced?: boolean }[] = [];
   private lastStart = new Map<ReactionKind, number>();
   readonly maxWaiting = 4;
   readonly patience = 3;
@@ -190,14 +226,34 @@ export class ReactionQueue {
     if (reaction.priority > this.active.reaction.priority) { this.begin(reaction, now); return true; }
     if (this.waiting.some((item) => item.reaction.kind === reaction.kind && item.reaction.target === reaction.target)) return false;
     this.waiting.push({ reaction, expires: now + this.patience });
-    this.waiting.sort((a, b) => b.reaction.priority - a.reaction.priority);
+    // A tick's story sequence keeps its order ahead of ad-hoc items.
+    const sequenced = this.waiting.filter((item) => item.sequenced);
+    this.waiting = [...sequenced, ...this.waiting.filter((item) => !item.sequenced).sort((a, b) => b.reaction.priority - a.reaction.priority)];
     this.waiting.length = Math.min(this.waiting.length, this.maxWaiting);
     return true;
   }
 
+  /**
+   * One tick's reactions, already in story order. They play in that order: the first supersedes whatever an earlier tick
+   * left running (unless the run is frozen) and the rest follow it, so a higher-priority beat never drops a later one.
+   */
   pushAll(reactions: readonly Reaction[], now: number) {
-    // Highest priority first so a burst plays the most important beat and queues the rest.
-    for (const reaction of reactions) this.push(reaction, now);
+    this.settle(now);
+    if (this.active?.reaction.kind === 'frozen') { for (const reaction of reactions) this.push(reaction, now); return; }
+    const list = reactions.filter((reaction) => {
+      const last = this.lastStart.get(reaction.kind);
+      return last === undefined || now - last >= REACTION_SPECS[reaction.kind].cooldown;
+    });
+    const [head, ...tail] = list;
+    if (!head) return;
+    // Leave room for the follow-ups within roughly a tick at 1x.
+    this.begin(tail.length ? { ...head, duration: Math.min(head.duration, SEQUENCE_LEAD) } : head, now);
+    let offset = this.active?.reaction.duration ?? 0;
+    this.waiting = tail.slice(0, this.maxWaiting).map((reaction) => {
+      const item = { reaction, expires: now + offset + this.patience, sequenced: true };
+      offset += reaction.duration;
+      return item;
+    });
   }
 
   private begin(reaction: Reaction, now: number) {

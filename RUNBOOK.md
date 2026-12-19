@@ -1,4 +1,4 @@
-# Blackwall Lab runbook (Phase 05)
+# Blackwall Lab runbook (Phase 06B)
 
 Offline numerical defence game. Nothing here touches a real system. Models only return one JSON decision, which is validated against enums.
 
@@ -84,12 +84,19 @@ Run records are saved under `runs/`, which git ignores.
 - `npm run build`: builds the web UI and typechecks.
 - `npm.cmd run test:e2e`: runs the Phase 05 gate against the production build in installed Chrome or Edge. Build first. Set `BLACKWALL_TEST_BROWSER` to an executable path if the browser is installed somewhere other than the standard Windows locations. Screenshots and the test download go to `exports/phase05-browser/`.
 - `npm.cmd run test:cinematic`: runs the Phase 06 browser gate and captures screenshots and render metrics in `exports/phase06-browser/`. For an explicitly software-rendered run set `$env:BLACKWALL_TEST_SOFTWARE='1'` in PowerShell. Add `$env:BLACKWALL_RECORD_DEMO='1'` with FFmpeg on PATH to record the browser replay.
+- `npm.cmd run test:visual`: runs the Phase 06B workspace gate (`tools/phase06b-browser.ts`) with mock and rules only. It checks:
+  - no page scroll at 1366×768 and 1920×1080;
+  - Spectator viewport coverage;
+  - Emergency stop visibility, keyboard shortcuts and live/replay chips;
+  - 2D/3D sync, defender scope, run controls, and 3D-on versus 3D-off determinism.
+
+  It writes the screenshot matrix, `gate-results.json` and `render-metrics.json` to `exports/phase06b/after/`. Set `$env:BLACKWALL_RECORD_DEMO='1'` with FFmpeg on PATH to record `first-contact-replay.mp4`.
 
 ## Cinematic walkthrough
 
 1. Run `START-LAB.bat`. A fresh browser opens **3D terrarium** in **Spectator** layout at tick 0. Choose **Setup**, select **Adaptive rules**, and start a new First Contact seed 42 run to demonstrate the complete response sequence.
 2. Step through tick 5, then choose **Begin incident** and **Resume**. Use **Observer view** to see the synthetic entities. Switch back to **Defender view** to see only observable evidence and outcomes. In the adaptive run, tick 11 shows failed containment, tick 14 shows verified adaptation, and tick 16 shows recorded restoration.
-3. Drag to orbit, scroll to zoom, and use the arrow keys while the scene is focused to pan. Pick a building or use **Inspect asset**, then choose **Focus asset**, **Follow guardian**, or **Overview**. **Graphics** holds quality, frame cap, motion preference, and optional event framing. Manual input interrupts camera assistance. The global dome is decorative. Rings and segmented local fields indicate simulated controls.
+3. Drag to orbit, scroll to zoom, and use the arrow keys while the scene is focused to pan. Pick a building or use **Pick an asset**, then choose **Focus asset**, **Follow guardian** (`G`), or **Overview** (`O`). In Spectator the **Director** frames story events by default, and any manual camera input or `Esc` hands control back to you. Press `F` or **Present** for presentation mode. **Graphics** holds quality, frame cap, motion preference, and optional event framing. Manual input interrupts camera assistance. The global dome is decorative. Rings and segmented local fields indicate simulated controls.
 4. Switch to **2D map** to inspect the same asset and tick. Use the replay controls to revisit an outcome or branch from it. **Run to end** in turn mode suspends the 3D scene while the server advances the run. If hardware graphics fail, the 2D map takes over at the same tick and offers **Retry 3D**.
 
 ## UI walkthrough
@@ -98,4 +105,4 @@ Run records are saved under `runs/`, which git ignores.
 3. In **Branch / export**, branch from the selected tick, then **Resume** the new run. The original stays available through its save or export. Save/load and import use checked replay. Export a completed `.json` and run `npm.cmd run blackwall -- replay <file>` to verify it offline.
 4. In Operator layout and Defender view, use **Operator assistance** at a paused live incident tick. Select a legal action and any required visible evidence, review it, and confirm. Hints use a predefined topic and visible asset, then travel with the next eligible defender request. **Evidence chat** can answer questions across the selected view through the selected tick without changing the run.
 5. **Turn mode** waits for decisions. **Real time** bounds each inference slot. At 1× the intervals are one second in turn mode and ten seconds in real time. **Pause** finishes the active tick, while **Emergency stop** cancels in-flight work and freezes the run. **Retry decision** re-asks at the same eligible tick. Toggle **Simulate inference outage** while paused to test a missed decision without disconnecting Basalt. Assisted, outage-tested, and real-time runs stay out of the current comparison table.
-6. For live inference, start Basalt separately, open **Providers**, and use **Test provider** to verify the reported model ID and valid response. To smoke-test without Basalt, choose **Adaptive Duel**, model opposition, **Sequential specialists**, and **Use mock provider**. Select an event and open **Role inspector** to see role inputs, decisions and linked verification. Observer view also shows numerical opposition plays.
+6. For live inference, start Basalt separately, open **Providers**, and use **Test provider** to verify the reported model ID and valid response. To smoke-test without Basalt, choose **Adaptive Duel**, model opposition, **Sequential specialists**, and **Use mock provider**. Select an event and open the **Roles** inspector tab (Operator) to see role inputs, decisions and linked verification. Observer view also shows numerical opposition plays.

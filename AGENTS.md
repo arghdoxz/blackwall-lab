@@ -140,3 +140,18 @@ Before finishing:
    - Never push, add a remote or run destructive Git operations without explicit approval.
 
 The next session may be performed by either Claude Code or Codex.
+
+## Visual Design Authority
+
+For all frontend, UI, UX, visualization, animation,
+character design and rendering work, read
+brief/VISUAL-DESIGN.md before planning.
+
+Preserve the established Cyberpunk Terrarium visual
+identity across all phases.
+
+Use actual screenshot inspection and iterative visual
+verification for significant interface changes.
+
+Do not sacrifice simulation correctness, information
+boundaries or inference performance for aesthetics.

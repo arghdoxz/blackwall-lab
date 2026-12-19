@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineEvent } from '../src/api';
-import { ambientReaction, reactionMotion, reactionsForTick, ReactionQueue, uiReaction, type AssetLite, type Reaction } from '../src/cinematic/reactions';
+import { ambientReaction, reactionMotion, reactionsForTick, ReactionQueue, SEQUENCE_LEAD, uiReaction, type AssetLite, type Reaction } from '../src/cinematic/reactions';
 
 const asset = (id: string, integrity = 100, availability = 100): AssetLite => ({ id, label: id.toUpperCase(), integrity, availability });
 const assets = new Map([['a', asset('a')], ['b', asset('b')]]);
@@ -93,5 +93,41 @@ describe('reaction queue', () => {
     expect(reactionMotion('startle', 1).hop).toBeCloseTo(0, 5);
     expect(reactionMotion('verified', 0.6).spin).toBeCloseTo(Math.PI * 2, 3);
     expect(reactionMotion('reject', 0.2).earsAdd).toBe(-1);
+  });
+});
+
+describe('adaptation story order', () => {
+  const t11 = [
+    ev(1, 5, 'decision_accepted', { decision: { action: 'restrict', targetId: 'a' } }),
+    ev(2, 11, 'verification_failed', { targetId: 'a', action: 'restrict' }),
+    ev(3, 11, 'decision_accepted', { decision: { action: 'suspend', targetId: 'b' } }),
+    ev(4, 11, 'opposition_play', { targetId: 'a' }),
+  ];
+  it('plays the failure then the adaptation, from the recorded decision', () => {
+    const list = reactionsForTick({ tick: 11, assets, events: t11 });
+    expect(kinds(list)).toEqual(['verifyFailed', 'adapt']);
+    expect(list[1]).toMatchObject({ emote: '↻', seq: 3, target: 'b' });
+    const q = new ReactionQueue();
+    q.pushAll(list, 100);
+    expect(q.current(100.1)?.reaction.kind).toBe('verifyFailed');
+    expect(q.current(100 + SEQUENCE_LEAD + 0.1)?.reaction.kind).toBe('adapt');
+    expect(q.current(100 + SEQUENCE_LEAD + 2.5)).toBeNull();
+  });
+  it('does not adapt without a prior failure, after a pass, or for passive actions', () => {
+    const accepted = (seq: number, tick: number, action: string) => ev(seq, tick, 'decision_accepted', { decision: { action, targetId: 'b' } });
+    expect(kinds(reactionsForTick({ tick: 3, assets, events: [accepted(1, 3, 'suspend')] }))).toEqual(['execute']);
+    expect(kinds(reactionsForTick({ tick: 4, assets, events: [ev(1, 2, 'verification_failed', {}), ev(2, 3, 'verification_passed', {}), accepted(3, 4, 'suspend')] }))).toEqual(['execute']);
+    expect(kinds(reactionsForTick({ tick: 4, assets, events: [ev(1, 2, 'verification_failed', {}), accepted(2, 4, 'inspect')] }))).toEqual(['investigate']);
+  });
+  it('a new tick supersedes a stale beat, so a pass at t14 shows verified rather than the old failure', () => {
+    const q = new ReactionQueue();
+    q.pushAll(reactionsForTick({ tick: 11, assets, events: t11 }), 10);
+    const events = [...t11, ev(5, 14, 'verification_passed', { targetId: 'b' })];
+    q.pushAll(reactionsForTick({ tick: 14, assets, events }), 10.5);
+    expect(q.current(10.6)?.reaction.kind).toBe('verified');
+  });
+  it('keeps defender scope: observer-only events never adapt or react', () => {
+    const events = [ev(1, 2, 'verification_failed', {}), ev(2, 3, 'opposition_play', { decision: { action: 'suspend', targetId: 'b' } })];
+    expect(reactionsForTick({ tick: 3, assets, events })).toEqual([]);
   });
 });

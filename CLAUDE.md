@@ -67,3 +67,18 @@ Do not restart completed work, discard uncommitted changes, or perform destructi
 Preserve the project's existing architecture and implementation decisions unless technical evidence justifies changing them.
 
 Ensure another development agent can continue using only the repository contents and documentation.
+
+## Visual Design Authority
+
+For all frontend, UI, UX, visualization, animation,
+character design and rendering work, read
+brief/VISUAL-DESIGN.md before planning.
+
+Preserve the established Cyberpunk Terrarium visual
+identity across all phases.
+
+Use actual screenshot inspection and iterative visual
+verification for significant interface changes.
+
+Do not sacrifice simulation correctness, information
+boundaries or inference performance for aesthetics.

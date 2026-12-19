@@ -91,6 +91,24 @@ export function joinControls(controls: readonly { label: string; control: 'restr
   const parts = controls.map((entry) => `${entry.label} is still ${CONTROL_STILL[entry.control]}`);
   return parts.length <= 2 ? parts.join(' and ') : `${parts.slice(0, 2).join(', ')} and ${parts.length - 2} more ${parts.length - 2 === 1 ? 'control remains' : 'controls remain'} in place`;
 }
+/** Is this asset damaged right now (integrity or availability below the healthy band)? The one definition behind every "affected" count. */
+export const isDamaged = (asset: { integrity: number; availability: number }) => asset.integrity < HEALTHY || asset.availability < HEALTHY;
+
+/**
+ * District summary shared by the storyboard tiles and the 3D district badges.
+ * affected = damaged now; controlled = undamaged but carrying a control (paused, restricted, isolated);
+ * recovered = touched earlier (in `touched`) but healthy and uncontrolled now.
+ */
+export function districtHealth(assets: readonly { id: string; integrity: number; availability: number; restricted?: boolean; quarantined?: boolean; suspended?: boolean }[], touched: ReadonlySet<string> = new Set()) {
+  let affected = 0, controlled = 0, recovered = 0;
+  for (const asset of assets) {
+    if (isDamaged(asset)) affected++;
+    else if (asset.restricted || asset.quarantined || asset.suspended) controlled++;
+    else if (touched.has(asset.id)) recovered++;
+  }
+  return { affected, controlled, recovered, total: assets.length };
+}
+
 export const controlWord = (control: 'restricted' | 'quarantined' | 'suspended') => control === 'restricted' ? 'Restricted' : control === 'quarantined' ? 'Isolated' : 'Paused';
 
 /** Defender-scoped events up to and including the inspected tick. */

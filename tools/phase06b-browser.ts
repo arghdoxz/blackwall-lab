@@ -141,7 +141,7 @@ async function shot(name: string, width = 1366, height = 768, settle = 450) {
   shots.push(file);
 }
 const sceneInfo = () => browser.evaluate<Record<string, string | null>>(`(() => { const s = ${stage}; return { tick: s?.dataset.tick ?? null, guardian: s?.dataset.guardian ?? null,
-  reaction: s?.dataset.reaction ?? null, emote: s?.dataset.emote ?? null, director: s?.dataset.director ?? null, opposition: s?.dataset.opposition ?? null }; })()`);
+  reaction: s?.dataset.reaction ?? null, reactionLog: s?.dataset.reactionLog ?? null, emote: s?.dataset.emote ?? null, director: s?.dataset.director ?? null, opposition: s?.dataset.opposition ?? null }; })()`);
 
 try {
   await size(1366, 768);
@@ -186,6 +186,8 @@ try {
       await delay(160);
       const info = await sceneInfo();
       reactions[name] = info;
+      await delay(1500);
+      reactions[`${name}-later`] = await sceneInfo();
       if (expectGuardian) check(`guardian state at t${at} is ${expectGuardian}`, info.guardian === expectGuardian, `data-guardian=${info.guardian}`);
       await shot(`spectator-${name}`);
     };
@@ -336,7 +338,13 @@ try {
     await delay(300);
     const directorAfter = await browser.evaluate<string>(`${stage}?.dataset.director`);
     check('Esc on the 3D canvas stops the director', directorAfter === 'off' && directorBefore !== 'off', `${directorBefore} -> ${directorAfter}`);
-    skip("keys 'O' (overview) and 'G' (follow guardian)", 'not implemented in the shell (only Overview / Follow guardian buttons, tested above); recorded as a deviation from the plan keyboard list');
+    const pressed = () => browser.evaluate<boolean>(`${item('Follow guardian')}?.getAttribute('aria-pressed') === 'true'`);
+    await key('g');
+    await delay(400);
+    check("key 'G' follows the guardian (director stays off)", (await pressed()) && await browser.evaluate<boolean>(`${stage}?.dataset.director === 'off'`));
+    await key('o');
+    await delay(400);
+    check("key 'O' returns to overview (follow off)", !(await pressed()));
     await value('select[aria-label="Select 3D asset"]', '').catch(() => undefined);
   });
 
@@ -543,7 +551,16 @@ try {
   await section('render-metrics', async () => {
     await layoutMode('Operator');
     const gpu = () => { try { return execFileSync('nvidia-smi', ['--query-gpu=name,memory.used,utilization.gpu', '--format=csv,noheader'], { encoding: 'utf8', timeout: 3000 }).trim(); } catch { return null; } };
-    const heap = async () => (await browser.send('Performance.getMetrics') as { metrics: { name: string; value: number }[] }).metrics.filter(({ name }) => ['JSHeapUsedSize', 'JSHeapTotalSize', 'Nodes'].includes(name));
+    const heapNames = ['JSHeapUsedSize', 'JSHeapTotalSize', 'Nodes'];
+    const readHeap = async () => (await browser.send('Performance.getMetrics') as { metrics: { name: string; value: number }[] }).metrics.filter(({ name }) => heapNames.includes(name));
+    // JSHeapUsedSize is the raw reading (comparable with the Phase 06 baseline). JSHeapUsedAfterGC is the same reading after a forced collection, i.e. what is really retained.
+    const heap = async () => {
+      const raw = await readHeap();
+      await browser.send('HeapProfiler.enable').catch(() => undefined);
+      await browser.send('HeapProfiler.collectGarbage').catch(() => undefined);
+      const retained = (await readHeap()).find(({ name }) => name === 'JSHeapUsedSize');
+      return retained ? [...raw, { name: 'JSHeapUsedAfterGC', value: retained.value }] : raw;
+    };
     for (const n of [50, 200]) {
       await setup('playbook');
       await click(`Array.from(document.querySelectorAll('input[name="orgpreset"]'))[1]`);
@@ -581,13 +598,13 @@ try {
     // comparison
     let prev: Record<string, Record<string, { render?: { calls: number; intervalMs: { p95: number | null } }; browser?: { name: string; value: number }[] }>> | null = null;
     try { prev = JSON.parse(await readFile(join(before, 'render-metrics.json'), 'utf8')); } catch { console.log('no before/render-metrics.json to compare'); }
-    const heapMiB = (list?: { name: string; value: number }[]) => { const v = list?.find(x => x.name === 'JSHeapUsedSize')?.value; return v === undefined ? '-' : (v / 1048576).toFixed(1); };
-    const lines = ['assets preset   | calls before->after | p95ms before->after | heapMiB before->after'];
+    const heapMiB = (list?: { name: string; value: number }[], name = 'JSHeapUsedSize') => { const v = list?.find(x => x.name === name)?.value; return v === undefined ? '-' : (v / 1048576).toFixed(1); };
+    const lines = ['assets preset   | calls before->after | p95ms before->after | heapMiB before->after (after GC)'];
     for (const n of [50, 200]) for (const preset of ['minimal', 'balanced', 'cinematic']) {
       const a = (metrics[`size${n}`] as Record<string, { render: { calls: number; intervalMs: { p95: number | null } }; browser: { name: string; value: number }[] }>)[preset]!;
       const b = prev?.[`size${n}`]?.[preset];
       const p = (x?: number | null) => x === null || x === undefined ? '-' : x.toFixed(1);
-      lines.push(`${String(n).padEnd(6)} ${preset.padEnd(9)}| ${String(b?.render?.calls ?? '-').padStart(4)} -> ${String(a.render.calls).padEnd(8)}| ${p(b?.render?.intervalMs.p95).padStart(5)} -> ${p(a.render.intervalMs.p95).padEnd(9)}| ${heapMiB(b?.browser).padStart(5)} -> ${heapMiB(a.browser)}`);
+      lines.push(`${String(n).padEnd(6)} ${preset.padEnd(9)}| ${String(b?.render?.calls ?? '-').padStart(4)} -> ${String(a.render.calls).padEnd(8)}| ${p(b?.render?.intervalMs.p95).padStart(5)} -> ${p(a.render.intervalMs.p95).padEnd(9)}| ${heapMiB(b?.browser).padStart(5)} -> ${heapMiB(a.browser)} (${heapMiB(a.browser, 'JSHeapUsedAfterGC')})`);
     }
     console.log('\nRender metrics (before = Phase 06, after = Phase 06B)\n' + lines.join('\n') + '\n');
     extra.metricsTable = lines;

@@ -9,6 +9,7 @@ import { MOODS, type MoodName } from './palette';
 import type { Quality, SceneFrame, SceneLayout } from './projection';
 import { uiReaction, type ActiveReaction, type Reaction } from './reactions';
 import { createWorld } from './world';
+import { districtHealth } from '../story';
 
 export const QUALITY_FPS: Record<Quality, number> = { minimal: 30, balanced: 45, cinematic: 60 };
 const pixelDensity: Record<Quality, number> = { minimal: 0.8, balanced: 1.25, cinematic: 1.65 };
@@ -257,19 +258,19 @@ export function createStage({ canvas, layout, quality, light, directorEnabled = 
       const show = badgeActive(index);
       badge.element.hidden = !show;
       if (!show) continue;
-      let affected = 0;
-      let total = 0;
+      const members: { id: string; integrity: number; availability: number; restricted: boolean; quarantined: boolean; suspended: boolean }[] = [];
       for (const asset of layout.assets) {
         if (asset.deptId !== badge.district.id) continue;
-        total++;
         const state = frame.assets.get(asset.id);
-        if ((frame.stage.damage.get(asset.id) ?? 0) > 0 || state?.restricted || state?.quarantined || state?.suspended) affected++;
+        if (state) members.push(state);
       }
-      const text = `${badge.district.label} · ${affected ? `${affected} of ${total} affected` : `healthy · ${total}`}`;
+      // Same definition as the Spectator storyboard: affected = damaged now; controls on healthy assets are counted separately.
+      const { affected, controlled, total } = districtHealth(members);
+      const text = `${badge.district.label} · ${affected ? `${affected} of ${total} affected` : controlled ? `${controlled} of ${total} under control` : `healthy · ${total}`}`;
       if (text !== badge.text) {
         badge.text = text;
         badge.element.textContent = text;
-        badge.element.dataset.health = affected ? 'affected' : 'healthy';
+        badge.element.dataset.health = affected ? 'affected' : controlled ? 'controlled' : 'healthy';
         badge.element.dataset.total = String(total);
         badge.element.dataset.affected = String(affected);
       }

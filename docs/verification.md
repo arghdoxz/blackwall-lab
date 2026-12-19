@@ -256,3 +256,75 @@ Final gate at 1366×768, scale factor 1, generated organizations after two ticks
 | 200 | Cinematic | 16.7 / 16.8 | 0.7 | 21.9 | 33 |
 
 The Intel adapter's dedicated browser memory was unavailable. The separate RTX device-wide readings are retained in `render-metrics.json` for context. The recording `first-contact-replay.mp4` is a 25-second, 1366×768 capture of the adaptive run replay. FFprobe verified the video duration.
+
+## Phase 06B: Cyberpunk Terrarium overhaul (2026-12-20)
+
+**Environment.** Windows 11, Node 26.15.1 and Chrome 159, with the production Vite bundle and an isolated temp database. WebGL ran on ANGLE/D3D11 Intel UHD hardware. All browser evidence uses rules and a delayed mock provider (3.2 s), which is not live inference. Basalt was not contacted or changed. The plan is in `docs/phase06b-plan.md`; the design is in `brief/VISUAL-DESIGN.md` §14.
+
+### Commands (final tree)
+
+| Command | Result |
+|---|---|
+| `npm.cmd test` | Passed: 22 files, 222 tests. |
+| `npm.cmd run build` | Passed: bundle and both typechecks. The only output is the existing WebGL chunk-size warning. |
+| `npm.cmd run test:e2e` | Passed. This is the Phase 05 regression through the new navigation. |
+| `npm.cmd run test:cinematic` | Passed. This is the Phase 06 regression; the 2D selection step now runs in Operator. |
+| `npm.cmd run test:visual` (new, `BLACKWALL_RECORD_DEMO=1`) | Final recording run: 96 pass, 0 fail, 3 skip (`exports/phase06b/after/gate-results.json`). The non-recording run before it: 96 pass, 0 fail, 2 skip. |
+| `npm.cmd run blackwall -- compare --seed 42 --defenders none,playbook,adaptive` | 28/25/68 completed. The hashes `107dfca867a2`, `f2bb96e9d72f` and `74bdd157e6e8` are unchanged. |
+
+**Notes on the gates.**
+- The recording-only skip is "controls work without WebGL (Step)": the recording leaves the run complete, and the check passes in the non-recording run.
+- The other two `test:visual` skips are covered by unit tests instead:
+  - an observer-only event never triggers a reaction (`cinematic-reactions.test.ts`);
+  - director targets are visible ids (`cinematic-director.test.ts`).
+- `test:cinematic` failed once at the pointer-pick step and passed on rerun. The pick now clicks the free-area centre after a 500 ms wait. The flake's cause is not fully explained.
+
+### Acceptance status
+
+| Item | Status | Evidence |
+|---|---|---|
+| Desktop workspace, no page scroll at 1366×768 and 1920×1080 | Implemented, tested | `test:visual` checks seven routes and modes in both themes. |
+| Separate Setup, Results, Saves, Providers and Settings pages | Implemented, tested | Screenshots 22–33. |
+| Emergency stop always visible | Implemented, tested | Checked on every route and mode. |
+| Keyboard: Space, `.`, `,`, `[`, `]`, `1`, `2`, `F`, `Esc`, `O`, `G` | Implemented; tested except `[` `]` | Event stepping with `[` and `]` is implemented in AppShell but is not exercised by the gate. |
+| Live and replay distinction | Implemented, tested | Chip text, class and colour differ. The replay frame is hatched (shot 16). |
+| Operator command center: intelligence panel, provenance badges, semantic-zoom map | Implemented, tested | Shots 16–21. The badges derive from origin, mock and outage fields. No reasoning text is shown. |
+| Spectator full-bleed terrarium with story ribbon, narration, health HUD and presentation mode | Implemented, tested | Viewport share 0.817 at 1366×768, 0.868 at 1920×1080, 1.0 in presentation mode. |
+| Spectator 2D storyboard and WebGL fallback | Implemented, tested | Shots 43–44. District "affected" now means damaged now, with a separate "under control" or "recovered" label. |
+| Honest end-of-run narration | Implemented, tested | States dropped and blocked jobs and the controls still in place (shots 13, 30). |
+| Per-kind architecture, districts, highways and LOD at 200 assets | Implemented, tested | Shots 38–40. District badges and bundled highways. |
+| Guardian state machine and reaction layer | Implemented, tested | The gate recorded t6 `!`, t11 `✗` then `↻`, t14 `✓` and t16 `♥`. Defender scope filtering is unit tested. |
+| Shader dome and local control fields | Implemented, visually reviewed | The dome is decorative. Fences, bubbles and crystals follow snapshot controls. |
+| Director with manual override and reduced motion | Implemented, tested | Unit tests cover priority, dwell, dedupe and scope. `Esc` and manual input stop the director. |
+| Rendering does not alter simulation | Tested | With 3D active versus unmounted, all 41 tick hashes and the final hash `74bdd157e6e8` are equal. |
+| Controls responsive under slow inference | Tested | Pause was acknowledged in about 10 ms with the 3.2 s mock. |
+| Recording | Produced | `exports/phase06b/after/first-contact-replay.mp4` (Spectator, director on). |
+| Bloom pass | Skipped | Not combinable with the transparent canvas. |
+| Selecting and awaiting-authorization guardian states | Skipped | No observable field exists for them. Documented as unsupported. |
+| Live LLM inference with concurrent rendering, RTX 4050 per-process memory, Edge | Blocked or unverified | No live Basalt session was used in this phase. |
+
+**Known visual limitations.**
+- Eye shapes read only in close-up.
+- Impostors do not trigger at the four-district overview.
+- Setup previews and scenario descriptions are schematic or generic, because `/api/scenarios` returns ids only.
+- At 1× speed the t11 `✗`→`↻` sequence (about 3.6 s) is cut short by the next tick's reactions.
+- At tick 40 the director holds a close-up rather than returning to the overview.
+
+### Render measurements (before and after)
+
+These were taken at 1366×768 on generated organizations. Raw heap is a single CDP reading that includes uncollected garbage. "After GC" is the reading after a forced `HeapProfiler.collectGarbage`; the Phase 06 baseline had raw readings only.
+
+| Assets | Preset | Draw calls | Frame p95 (ms) | Raw heap (MiB) | Heap after GC (MiB) |
+|---:|---|---|---|---|---:|
+| 50 | Minimal | 30 → 42 | 33.5 → 33.5 | 13.5 → 32.8 | 17.3 |
+| 50 | Balanced | 32 → 47 | 33.5 → 33.5 | 16.1 → 19.1 | 17.4 |
+| 50 | Cinematic | 33 → 47 | 16.8 → 16.9 | 13.0 → 19.2 | 17.5 |
+| 200 | Minimal | 30 → 43 | 47.4 → 36.3 | 24.4 → 21.0 | 19.1 |
+| 200 | Balanced | 32 → 48 | 33.5 → 33.4 | 23.1 → 23.8 | 19.3 |
+| 200 | Cinematic | 33 → 48 | 16.8 → 16.8 | 21.9 → 21.5 | 19.5 |
+
+**Budgets.** At 200 assets the Balanced preset stays within budget: draw calls are under 70, and frame p95 is about 33 ms, which matches the 30 FPS frame cap. Retained heap stays flat across presets, so there is no leak. An earlier 45 MiB raw reading was a garbage-timing artifact.
+
+**Triangles.** At 200 assets on Balanced, the triangle count rose from about 87k to about 181k.
+
+**Artifacts.** Before and after captures are in `exports/phase06b/before/` and `exports/phase06b/after/`, both gitignored.
