@@ -446,3 +446,8 @@ Documented and not changed (in `docs/architecture.md`, Security notes): the sess
 - a non-admin account;
 - a human double-click and visual check of the desktop window;
 - the Ctrl+C behaviour in cmd.
+
+### Phase 08 publish (2026-12-20)
+- Commit `d43168b`, annotated tag `phase-08-verified`.
+- `gh repo create blackwall-lab --private --source . --remote origin`, then `git push -u origin main --tags`. Pushed `main` and the tags `phase-01-verified` through `phase-08-verified` (with `phase-06b-verified`). `gh repo view` reports `PRIVATE main`.
+- No release asset was uploaded.

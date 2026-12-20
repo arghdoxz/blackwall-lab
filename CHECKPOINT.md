@@ -13,7 +13,7 @@
 - [x] 6 `test:release` 14/14; docs (README, RUNBOOK, architecture, troubleshooting, demo-script, release)
 - [x] 7 Independent review; 7 fixes applied; 4 items documented
 - [x] 8 Earlier gates green (vitest 293, build, bench 9/1 skip, e2e, cinematic, visual 96/0/2, research, compare, episodes, fixture); HANDOVER + verification updated
-- [ ] 9 Commit, tag phase-08-verified, create private repo, push
+- [x] 9 Committed d43168b, tagged phase-08-verified, created private repo `blackwall-lab` (visibility PRIVATE), pushed main + tags phase-01…08-verified
 
 ## Next exact task
-If step 9 is not done: `git add -A` (excluding k_tmp.ts), commit per docs/version-control.md, tag `phase-08-verified`, `gh repo create blackwall-lab --private --source . --remote origin`, `git push -u origin main --tags`. After that: the "Provisional until" checklist in docs/release.md.
+Phase 08 is complete. Next, work through the "Provisional until" checklist in docs/release.md: a second machine without Node, SmartScreen on a fresh account, Windows 10, a non-admin account and a human double-click check. Optionally upload the zip with `gh release create` (needs approval). Pushing needs approval each session.
