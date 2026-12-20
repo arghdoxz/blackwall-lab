@@ -18,9 +18,9 @@ const controlsOf = (asset: Asset) => [asset.restricted && 'restricted', asset.qu
  * no edges, no zoom, just who is affected, which controls are in place, and where the guardian is.
  * Also the Spectator fallback when WebGL is unavailable.
  */
-export function Storyboard({ run, snapshot, story, glyph, emote, assetId, onSelect, hud, notice }: {
+export function Storyboard({ run, snapshot, story, glyph, emote, assetId, onSelect, targets, hud, notice }: {
   run: RunView; snapshot: Snapshot | undefined; story: Story | null; glyph: GuardianGlyphState; emote?: GuardianEmote | undefined;
-  assetId: string | null; onSelect: (id: string) => void; hud: ReactNode; notice?: ReactNode;
+  assetId: string | null; onSelect: (id: string) => void; targets?: ReadonlyMap<string, string> | undefined; hud: ReactNode; notice?: ReactNode;
 }) {
   const grid = useRef<HTMLDivElement>(null);
   const tiles = useRef(new Map<string, HTMLElement>());
@@ -60,7 +60,7 @@ export function Storyboard({ run, snapshot, story, glyph, emote, assetId, onSele
           const calm = district.assets.filter((a) => health(a) >= HEALTHY && (affected.has(a.id) || controlsOf(a).length));
           const controlled = district.assets.filter((a) => controlsOf(a).length);
           const many = district.assets.length > 12;
-          const shown = many ? [...hit, ...calm].slice(0, 6) : district.assets;
+          const shown = targets ? district.assets.filter((asset) => targets.has(asset.id)) : many ? [...hit, ...calm].slice(0, 6) : district.assets;
           const kinds = many ? [...district.assets.reduce((m, a) => m.set(assetIconFor(a.kind, a.id), (m.get(assetIconFor(a.kind, a.id)) ?? 0) + 1), new Map<string, number>())] : [];
           return <article key={district.id || 'other'} className="sb-tile" data-affected={hit.length > 0} data-recovering={hit.length === 0 && notable} data-controlled={controlled.length > 0} data-district={district.id}
             ref={(node) => { if (node) tiles.current.set(district.id, node); else tiles.current.delete(district.id); }}>
@@ -77,7 +77,7 @@ export function Storyboard({ run, snapshot, story, glyph, emote, assetId, onSele
               {shown.map((asset) => {
                 const t = tone(asset);
                 const controls = controlsOf(asset);
-                return <li key={asset.id}><button type="button" className="sb-asset" data-tone={t} data-hit={affected.has(asset.id)} aria-pressed={assetId === asset.id}
+                return <li key={asset.id}><button type="button" className="sb-asset" data-tone={t} data-sandbox-target={targets?.has(asset.id)} data-hit={affected.has(asset.id)} aria-pressed={assetId === asset.id}
                   onClick={() => onSelect(asset.id)} title={`${asset.label}: ${word[t]}${controls.length ? ` · ${controls.map(controlWord).join(', ')}` : ''}`}>
                   <Icon name={assetIconFor(asset.kind, asset.id)} size={15} />
                   <span className="sb-name">{asset.label}</span>

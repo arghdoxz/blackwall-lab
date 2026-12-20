@@ -64,6 +64,14 @@ Accepted limitations of the single-user local lab:
 
 `apps/server/src/paths.ts` resolves `data`, `runs`, `experiments`, `reports`, `config` and the web dist. Precedence: explicit option, specific env var (`BLACKWALL_DATA_DIR`, `BLACKWALL_RUNS_DIR`, `BLACKWALL_EXPERIMENTS_DIR`, `BLACKWALL_REPORTS_DIR`, `BLACKWALL_CONFIG_DIR`, `BLACKWALL_WEB_DIST`), then `BLACKWALL_HOME/<name>`, then the repo default. The web dist never follows `BLACKWALL_HOME`. SQLite (`blackwall.sqlite`) holds saves, provenance, lessons (migrations 1-3) and the bench queue (migration 4). `setup.json` in the data folder records wizard completion. The bench records git commit through `bench/pin.ts`, which falls back to `unknown` (or `release:<version>`) without git.
 
+## Sandbox opposition
+
+The optional `player` actor submits existing card IDs and synthetic zone and target IDs. The run's queue uses a live tick/revision envelope, stores up to six entries in submission order, and drains into the normal engine turn. The opposition controller checks the same legal card/zone pairs and eligible assets as the deck. Explicit targets leave both resolution RNG draws in place. The player has no budget and never spends a computer team's budget.
+
+The session-protected deck and play routes are operator controls. The observer run view exposes settled plays and outcomes. The defender view, scoped projections, and provider requests expose observable effects. Sandbox debug visibility omits spectator ground truth from model inputs. Availability evidence uses `availability_decline` in sandbox because the legacy label matches a card ID.
+
+Sandbox records use `blackwall.run/2` with `sandbox: true`, `versions.oppositionVersion` set to `sandbox-opposition/1`, and settled `playerPlays`. Replay verifies each play's outcome and per-tick state hashes. Branches retain the prefix of the play history. Pending plays are transient. The score baseline consumes the submitted trace, and sandbox runs are excluded from ranking and bench creation. The existing non-sandbox versions and hashes are preserved.
+
 ## Versioned contracts
 
 | Contract | Version |
@@ -94,5 +102,6 @@ Accepted limitations of the single-user local lab:
 | `test:visual` | 06B workspace |
 | `test:bench`, `test:research` | 07 research bench |
 | `test:release` | 08 packaging, scan, wizard, restart, repair, renderer security, clean install |
+| `test:sandbox` | 09 placement in both views, scoped play history, and save/reload/replay |
 
 Live provider checks are bounded smokes run by hand; mock runs are tagged and never counted as live. See [verification.md](verification.md).

@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PlayerPlay } from '@blackwall/core';
+import { UsageError } from './util';
 import { DEFENDERS, Run, createPolicyDecider, harnessSchema, type Decider, type DefenderKind, type HarnessConfig, type Lesson, type OppositionConfig, type OppositionTrace, type OrgSpec, type RunRecord } from '@blackwall/core';
 import { OpenAICompatibleProvider, ProviderScheduler, compatibleRoute, createHarness, loadConfig, startMockProvider, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 
@@ -37,7 +39,7 @@ export interface RunOutcome {
   record: RunRecord;
 }
 
-export async function runOne(seed: number, kind: DefenderKind, opts: { incidentAt: number; org?: OrgSpec; opposition?: OppositionConfig | undefined; setup?: ProviderSetup; harness?: HarnessConfig | undefined; providers?: ReadonlyMap<string, ProviderRoute>; lesson?: Lesson; onProgress?: (msg: string) => void }): Promise<RunOutcome> {
+export async function runOne(seed: number, kind: DefenderKind, opts: { incidentAt: number; org?: OrgSpec; opposition?: OppositionConfig | undefined; setup?: ProviderSetup; harness?: HarnessConfig | undefined; providers?: ReadonlyMap<string, ProviderRoute>; lesson?: Lesson; playerPlays?: ReadonlyMap<number, readonly PlayerPlay[]>; onProgress?: (msg: string) => void }): Promise<RunOutcome> {
   const harness = opts.harness ?? (kind === 'specialists' || kind === 'multi-provider' || kind === 'hybrid' || opts.opposition?.actors.some((actor) => actor.policy === 'model') ? harnessSchema.parse({}) : undefined);
   const providers = new Map(opts.providers);
   if (opts.setup && harness) {
@@ -48,9 +50,21 @@ export async function runOne(seed: number, kind: DefenderKind, opts: { incidentA
   const configured = harness ? createHarness({ config: harness, kind, providers, scheduler, ...(opts.lesson ? { lesson: opts.lesson } : {}) }) : undefined;
   const decider = configured?.decider ?? deciderFor(kind, opts.setup);
   const run = new Run({ seed, ...(opts.org ? { org: opts.org } : {}), decider, incidentAt: opts.incidentAt, defenderKind: kind, opposition: opts.opposition, harness, oppositionDecider: configured?.opposition });
-  await run.runToEnd((r) => {
+  while (!run.isComplete) {
+    const plays = opts.playerPlays?.get(run.tick + 1) ?? [];
+    if (plays.length) {
+      if (!run.incidentStarted && run.tick === opts.incidentAt) run.beginIncident();
+      const deck = run.playerDeck();
+      if (!deck) throw new UsageError('sandbox plays require a player actor');
+      for (const play of plays) {
+        const result = run.queuePlayerPlay(deck.envelope, play);
+        if (!result.accepted) throw new UsageError(`sandbox play at tick ${run.tick + 1}: ${result.reason}`);
+      }
+    }
+    const r = await run.step();
     if (r.decisionRequested) opts.onProgress?.(`  tick ${String(r.tick).padStart(2)} ${r.outcome}`);
-  });
+    if (!r.advanced) break;
+  }
   return { kind, run, record: run.record() };
 }
 

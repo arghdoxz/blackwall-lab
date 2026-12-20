@@ -1,9 +1,10 @@
-import { hashState } from './canonical';
+import { canonicalJson, hashState } from './canonical';
 import { firstContactOrg } from './org/curated';
 import { resolveOrg } from './org';
 import { orgHash, type OrgSpec } from './org/types';
 import { Run, type RunRecord } from './run';
 import { RECORD_SCHEMA, type Decider, type DecisionResult, type Origin } from './types';
+import { PLAYER_OPPOSITION_VERSION } from './opposition/player';
 
 export type ReplayMode = 'state-hash' | 'legacy-event-match';
 
@@ -65,7 +66,13 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
   const org = opts.org ?? resolveOrg(record.config.org);
   const queue = record.decisions.filter((d) => d.status !== 'cancelled');
   const oppositionQueue = [...(record.oppositionDecisions ?? [])];
+  const playerPlays = record.playerPlays ?? [];
   let desync: string | null = null;
+  const sandbox = record.config.opposition?.sandbox === true;
+  if (sandbox ? record.sandbox !== true || !Array.isArray(record.playerPlays) || record.versions.oppositionVersion !== PLAYER_OPPOSITION_VERSION
+    : record.sandbox !== undefined || record.playerPlays !== undefined || record.versions.oppositionVersion !== undefined) {
+    desync = 'invalid sandbox record metadata';
+  }
   // The replay decider reports the ORIGINAL origin of the decision it re-applies: pending expectations carry the origin and are part of the state hash.
   let currentOrigin: Origin = 'replay';
   const decider: Decider = {
@@ -119,9 +126,14 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
   if (record.config.outageUsed) run.restoreOutageMetadata();
   const operatorEntries = record.operatorEntries ?? [];
   let operationIndex = 0;
+  let playIndex = 0;
   const until = opts.untilTick;
   // Rebuild tick 0 as settled, even when a full replay continues beyond it.
   if (record.config.incidentAtTick === 0) run.beginIncident();
+  const checkSandboxTick = () => {
+    if (sandbox && run.hashAt(run.tick) !== record.tickHashes?.[run.tick]) desync ??= `tick ${run.tick} hash mismatch`;
+  };
+  checkSandboxTick();
   // A manual retry after a missed decision is a second record for the same tick: reproduce it with retryDecision().
   opts.onTick?.(run);
   let installed = fromTick === 0;
@@ -131,7 +143,18 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
       run.handoff(decider, 'replay');
       installed = true;
     }
+    const startPlay = playIndex;
+    const playedBefore = run.settledPlayerPlays.length;
+    while (playerPlays[playIndex]?.tick === run.tick + 1) {
+      const { cardId, zoneId, targetId } = playerPlays[playIndex++]!;
+      const deck = run.playerDeck();
+      const queued = deck && run.queuePlayerPlay(deck.envelope, { cardId, zoneId, ...(targetId !== null ? { targetId } : {}) });
+      if (!queued?.accepted) desync ??= `player play at tick ${run.tick + 1} could not be queued`;
+    }
     const r = await run.step();
+    if (startPlay !== playIndex && canonicalJson(playerPlays.slice(startPlay, playIndex)) !== canonicalJson(run.settledPlayerPlays.slice(playedBefore))) {
+      desync ??= `player play outcome mismatch at tick ${run.tick}`;
+    }
     let outcome = r.outcome;
     while (outcome === 'missed' && queue[0] && queue[0].tick === run.tick) outcome = await run.retryDecision();
     // The incident auto-begin is deferred past the retries: a manual Begin Incident after a miss+retry reproduces.
@@ -141,11 +164,13 @@ export async function replayRecord(input: RunRecord, opts: ReplayOptions = {}): 
       const result = run.applyOperatorOperation({ runId, tick, revision }, operatorEntries[operationIndex++]!.operation);
       if (!result.accepted) desync ??= `operator entry at tick ${tick} failed: ${result.reason}`;
     }
+    checkSandboxTick();
     opts.onTick?.(run);
     if (opts.yieldEvery && ++steps % opts.yieldEvery === 0) await new Promise<void>((res) => setImmediate(res));
     if (!r.advanced) break;
   }
-  const leftover = queue.length + oppositionQueue.length + operatorEntries.length - operationIndex;
+  const leftover = queue.length + oppositionQueue.length + operatorEntries.length - operationIndex + playerPlays.length - playIndex;
+  if (playerPlays[playIndex] && (until === undefined || playerPlays[playIndex]!.tick <= until)) desync ??= 'player play out of order or outside the playable episode';
   if (operatorEntries[operationIndex] && (until === undefined || operatorEntries[operationIndex]!.tick <= until)) desync ??= 'operator entry out of order or outside the playable episode';
   if (until === undefined && leftover > 0) desync ??= `${leftover} recorded decision(s) were not consumed by the replay`;
   if (until !== undefined) {

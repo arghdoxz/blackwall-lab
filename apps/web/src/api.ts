@@ -15,12 +15,14 @@ export interface OppositionSelection {
   difficulty?: Difficulty;
   opponent?: Opponent;
   coordinated?: boolean;
+  player?: boolean;
+  withComputer?: boolean;
 }
 export interface OppositionSummary {
   label: string;
   difficulty: Difficulty;
   mode: 'independent' | 'coordinated';
-  actors: { id: string; policy: Opponent | 'fixed-trace'; budget: number; spent: number; plays: number; harmDealt: number; neutralized: number }[];
+  actors: { id: string; policy: Opponent | 'fixed-trace' | 'player'; budget: number; spent: number; plays: number; harmDealt: number; neutralized: number }[];
   team?: { budget: number; spent: number };
   plays: { tick: number; actorId: string; cardId: string; zoneId: string; targetId: string; cost: number; reward: number | null; neutralized: boolean }[];
   refused: number;
@@ -71,7 +73,20 @@ export interface FixtureReport {
   status: 'passed' | 'failed' | 'blocked'; reason?: string; nodeVersion: string; durationMs: number;
   probe: { name: string; denied: boolean; detail: string }[]; routines: { name: string; ok: boolean; detail: string }[];
 }
+export interface SandboxPlay { cardId: string; zoneId: string; targetId?: string }
+export interface SandboxDeck {
+  envelope: Envelope;
+  cards: { id: string; label: string; family: string; duration: number; damaging: boolean; needsCarrier: boolean }[];
+  zones: { id: string }[];
+  eligible: Record<string, Record<string, string[]>>;
+  queued: { index: number; play: SandboxPlay }[];
+  available: boolean;
+}
+
 export interface RunView {
+  sandbox?: true;
+  playerPlays?: { tick: number; cardId: string; zoneId: string; targetId: string | null; outcome: string }[];
+
   id: string; seed: number; view: View; status: 'ready' | 'running' | 'complete' | 'stopped'; tick: number; episodeLength: number;
   incidentStarted: boolean; defenderKind: DefenderKind; source: 'rules' | 'live' | 'mock' | 'imported'; provenance: 'local' | 'imported'; origin: string; originLabel: string;
   activity: 'idle' | 'step' | 'run' | 'retry' | 'play'; decisionInFlight: boolean; decisionElapsedMs: number; lastLatencyMs: number | null; canRetry: boolean;
@@ -134,10 +149,11 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const sendBody = method === 'POST' || body !== undefined;
   const res = await fetch(path, {
     method,
-    headers: { 'x-blackwall-session': token, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
-    ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
+    headers: { 'x-blackwall-session': token, ...(sendBody ? { 'content-type': 'application/json' } : {}) },
+    ...(sendBody ? { body: JSON.stringify(body ?? {}) } : {}),
   });
   const text = await res.text();
   let json: unknown;
@@ -157,7 +173,7 @@ export const api = {
   setupRepair: () => call<{ backup: string; setup: SetupState }>('POST', '/api/setup/repair', {}),
   setupComplete: (mode: SetupMode) => call<SetupState>('POST', '/api/setup/complete', { mode }),
   scenarios: () => call<ScenarioOptions>('GET', '/api/scenarios'),
-  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice, opposition?: OppositionSelection, harness?: HarnessConfig, clock?: ClockSettings) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}), ...(opposition ? { opposition } : {}), ...(harness ? { harness } : {}), ...(clock ? { clock } : {}) }),
+  createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice, opposition?: OppositionSelection, harness?: HarnessConfig, clock?: ClockSettings) => call<{ id: string; sandbox?: true }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}), ...(opposition ? { opposition } : {}), ...(harness ? { harness } : {}), ...(clock ? { clock } : {}) }),
   routes: () => call<{ routes: ListedRoute[] }>('GET', '/api/providers'),
   previewRoute: (settings: unknown) => call<RoutePreview>('POST', '/api/providers/preview', settings),
   activateRoute: (previewId: string, consent: boolean, credential: string) => call<{ id: string }>('POST', '/api/providers/activate', { previewId, consent, ...(credential ? { credential } : {}) }),
@@ -171,8 +187,8 @@ export const api = {
   orgPreview: (c: OrgChoice) => call<OrgPreview>('GET', `/api/orgs/preview?preset=${c.preset}${c.preset === 'generated' ? `&seed=${c.seed}&size=${c.size}&template=${encodeURIComponent(c.template)}` : ''}`),
   save: (id: string, label?: string) => call<{ id: string }>('POST', `/api/runs/${id}/save`, label ? { label } : {}),
   saves: () => call<{ saves: SaveSummary[] }>('GET', '/api/saves'),
-  load: (saveId: string) => call<{ id: string }>('POST', `/api/saves/${saveId}/load`),
-  branch: (id: string, atTick: number, defender: DefenderKind, mockProvider: boolean) => call<{ id: string; parentId: string }>('POST', `/api/runs/${id}/branch`, { atTick, defender, mockProvider }),
+  load: (saveId: string) => call<{ id: string; sandbox?: true }>('POST', `/api/saves/${saveId}/load`),
+  branch: (id: string, atTick: number, defender: DefenderKind, mockProvider: boolean) => call<{ id: string; parentId: string; sandbox?: true }>('POST', `/api/runs/${id}/branch`, { atTick, defender, mockProvider }),
   exportBlob: async (id: string): Promise<Blob> => {
     const res = await fetch(`/api/runs/${id}/export`, { headers: { 'x-blackwall-session': token } });
     if (!res.ok) throw new ApiError(res.status, `Export failed (HTTP ${res.status})`);
@@ -186,6 +202,9 @@ export const api = {
   outage: (id: string, unavailable: boolean) => call<unknown>('POST', `/api/runs/${id}/outage`, { unavailable }),
   operator: (id: string, envelope: Envelope, operation: OperatorOperation) => call<unknown>('POST', `/api/runs/${id}/operator`, { envelope, operation }),
   snapshot: (id: string, tick: number, view: View) => call<Snapshot>('GET', `/api/runs/${id}/snapshot?tick=${tick}&view=${view}`),
+  deck: (id: string) => call<SandboxDeck>('GET', `/api/runs/${id}/deck`),
+  queuePlay: (id: string, envelope: Envelope, play: SandboxPlay) => call<unknown>('POST', `/api/runs/${id}/plays`, { envelope, play }),
+  cancelPlay: (id: string, envelope: Envelope, index: number) => call<unknown>('DELETE', `/api/runs/${id}/plays/${index}`, { envelope }),
   run: (id: string, view: View) => call<RunView>('GET', `/api/runs/${id}?view=${view}`),
   compare: () => call<{ rows: CompareRow[] }>('GET', '/api/compare'),
   recordUrl: (id: string) => `/api/runs/${id}/record`,

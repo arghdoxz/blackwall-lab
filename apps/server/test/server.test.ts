@@ -14,7 +14,7 @@ function raw(s: RunningServer, opts: { method?: string; path: string; headers?: 
   return new Promise((resolve, reject) => {
     const req = request({
       host: '127.0.0.1', port: s.port, method: opts.method ?? 'GET', path: opts.path,
-      headers: { host: opts.host ?? `127.0.0.1:${s.port}`, ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...opts.headers },
+      headers: { host: opts.host ?? `127.0.0.1:${s.port}`, ...(opts.body !== undefined ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(opts.body) } : {}), ...opts.headers },
     }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
@@ -26,7 +26,7 @@ function raw(s: RunningServer, opts: { method?: string; path: string; headers?: 
   });
 }
 const api = async (s: RunningServer, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
-  const r = await raw(s, { method, path, headers: { 'x-blackwall-session': s.token, ...headers }, ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}) });
+  const r = await raw(s, { method, path, headers: { 'x-blackwall-session': s.token, ...headers }, ...(method === 'POST' || method === 'DELETE' ? { body: JSON.stringify(body ?? {}) } : {}) });
   let json: any;
   try { json = JSON.parse(r.text); } catch { json = undefined; }
   return { status: r.status, json };
@@ -116,6 +116,68 @@ describe('server security', () => {
   });
 });
 
+describe('sandbox routes', () => {
+  it('checks session, origin and host for deck, queue and cancellation', async () => {
+    const { json: run } = await api(srv, 'POST', '/api/runs', { seed: 42, defender: 'none', opposition: { scenario: 'first-contact', player: true } });
+    expect(run.sandbox).toBe(true);
+    for (const [method, suffix] of [['GET', 'deck'], ['POST', 'plays'], ['DELETE', 'plays/0']]) {
+      const path = `/api/runs/${run.id}/${suffix}`;
+      expect((await raw(srv, { method, path })).status).toBe(403);
+      expect((await api(srv, method!, path, {}, { origin: 'http://foreign.example' })).json.error).toBe('bad_origin');
+      expect((await api(srv, method!, path, {}, { host: 'foreign.example' })).json.error).toBe('bad_host');
+    }
+  });
+
+  it('validates placement, keeps stable cancel indices, and scopes settled records to Observer', async () => {
+    const create = (seed: number, player: boolean) => api(srv, 'POST', '/api/runs', { seed, defender: 'none', opposition: { scenario: 'first-contact', player } });
+    const { json: ordinary } = await create(42, false);
+    const { json: sandbox } = await create(12345, true);
+    const base = `/api/runs/${sandbox.id}`;
+    const place = (body: unknown) => api(srv, 'POST', `${base}/plays`, body);
+    const deckAt = async () => (await api(srv, 'GET', `${base}/deck`)).json;
+    expect((await deckAt()).available).toBe(false);
+    expect((await api(srv, 'POST', `${base}/begin-incident`)).status).toBe(200);
+    const deck = await deckAt();
+    expect(deck.available).toBe(true);
+    expect(deck.eligible.availability_drop['zone:operations']).toContain('file-svc');
+    expect(deck.eligible.availability_drop['zone:finance']).not.toContain('file-svc');
+    const play = { cardId: 'availability_drop', zoneId: 'zone:operations', targetId: 'file-svc' };
+    const body = { envelope: deck.envelope, play };
+    expect((await api(srv, 'POST', `/api/runs/${ordinary.id}/plays`, body)).json.error).toBe('not_sandbox');
+    expect((await place({ ...body, play: { ...play, extra: 'hidden' } })).status).toBe(400);
+    expect((await place({ ...body, play: { ...play, cardId: 'unknown_card' } })).status).toBe(400);
+    expect((await place({ ...body, envelope: { ...deck.envelope, revision: deck.envelope.revision + 1 } })).json.error).toBe('stale_state');
+    const indices: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const response = await place(body);
+      expect(response.status).toBe(200);
+      indices.push(response.json.index);
+    }
+    expect((await place(body)).json.error).toBe('queue_full');
+    for (const index of indices.slice(0, -1)) {
+      expect((await api(srv, 'DELETE', `${base}/plays/${index}`, { envelope: deck.envelope })).status).toBe(200);
+    }
+    expect((await deckAt()).queued).toEqual([{ index: indices.at(-1), play }]);
+    expect((await api(srv, 'POST', `${base}/step`)).status).toBe(202);
+    const observer = await waitIdle(srv, sandbox.id, 'observer');
+    expect(observer.playerPlays).toEqual([{ ...play, tick: 1, outcome: 'played' }]);
+    const defender = await waitIdle(srv, sandbox.id);
+    expect(defender).not.toHaveProperty('playerPlays');
+    expect(JSON.stringify(defender)).not.toContain(play.cardId);
+    expect((await api(srv, 'POST', `${base}/run-to-end`)).status).toBe(202);
+    expect((await waitIdle(srv, sandbox.id)).status).toBe('complete');
+    expect((await place({ ...body, envelope: (await deckAt()).envelope })).json.error).toBe('run_complete');
+    const compared = await api(srv, 'GET', '/api/compare');
+    expect(compared.json.rows.every((row: { seed: number }) => row.seed !== 12345)).toBe(true);
+    expect((await api(srv, 'POST', '/api/bench/experiments', { preset: 'trial', sandbox: true })).status).toBe(400);
+    expect((await api(srv, 'POST', '/api/bench/experiments', { preset: 'trial', opponent: 'player' })).status).toBe(400);
+    const { json: record } = await api(srv, 'GET', `${base}/record`);
+    expect((await api(srv, 'POST', '/api/import', record)).status).toBe(201);
+    record.playerPlays[0].outcome = 'bad_target';
+    expect((await api(srv, 'POST', '/api/import', record)).json.error).toBe('replay_mismatch');
+  });
+});
+
 describe('run flow', () => {
   it('playbook run: create, begin incident, run to end, record, compare', async () => {
     const c = await api(srv, 'POST', '/api/runs', { seed: 42, defender: 'playbook' });
@@ -131,7 +193,7 @@ describe('run flow', () => {
     expect(done.metrics.jobs.completed + done.metrics.jobs.blocked + done.metrics.jobs.dropped).toBeGreaterThan(0);
     expect(done.events.some((e: any) => e.type === 'verification_failed')).toBe(true);
     expect(done.savedAs).toMatch(/^runs\/run-seed42-playbook-/);
-    expect(readdirSync(join(tmp, 'runs')).length).toBe(1);
+    expect(readdirSync(join(tmp, 'runs')).filter((file) => file.startsWith('run-seed42-playbook-'))).toHaveLength(1);
     const rec = await api(srv, 'GET', `/api/runs/${id}/record`);
     expect(rec.status).toBe(200);
     expect(rec.json.seed).toBe(42);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { clockSchema, operatorEntrySchema } from '@blackwall/core';
+import { MAX_PLAYER_PLAYS, PLAYER_OPPOSITION_VERSION, clockSchema, operatorEntrySchema, playerOutcomeSchema, playerPlaySchema } from '@blackwall/core';
 import { ACTOR_POLICIES, CARD_BY_ID, CARD_FAMILIES, DIFFICULTIES, HARNESS_VERSION, LEGACY_SCHEMA, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, RECORD_SCHEMA, SCENARIO_IDS, canonicalJson, decisionSchema, harnessSchema, lastRecordedTick, migrateRecord, oppositionConfigSchema, orgHash, playSchema, replayRecord, resolveOrg, type RunRecord } from '@blackwall/core';
 
 export class ImportError extends Error {
@@ -61,7 +61,7 @@ export const recordSchema = z.strictObject({
   runId: z.string().min(1).max(200).regex(/^[A-Za-z0-9._-]+$/),
   seed: z.number().int().min(0).max(4294967295),
   scenarioId: str,
-  versions: z.strictObject({ engineVersion: str, rulesVersion: str, promptVersion: str.optional(), harnessVersion: z.literal(HARNESS_VERSION).optional() }),
+  versions: z.strictObject({ engineVersion: str, rulesVersion: str, promptVersion: str.optional(), harnessVersion: z.literal(HARNESS_VERSION).optional(), oppositionVersion: z.literal(PLAYER_OPPOSITION_VERSION).optional() }),
   config: z.strictObject({
     episodeLength: z.number().int().min(1).max(MAX_IMPORT_EPISODE), actionBudget: z.number().int().min(0).max(1000),
     incidentAtTick: z.number().int().min(0).max(1000).nullable(), org: orgSource, opposition: oppositionConfigSchema.optional(), harness: harnessSchema.optional(), clock: clockSchema.optional(), outageUsed: z.literal(true).optional(),
@@ -81,6 +81,13 @@ export const recordSchema = z.strictObject({
   opposition: oppositionSummary.optional(),
   oppositionDecisions: z.array(z.strictObject({ tick: count.max(MAX_IMPORT_EPISODE), actorId, result: modelPlay, audit: roleAudit.optional() })).max(MAX_IMPORT_EPISODE * 8).optional(),
   operatorEntries: z.array(operatorEntrySchema).min(1).max(MAX_IMPORT_EPISODE * 2).optional(),
+  sandbox: z.literal(true).optional(),
+  playerPlays: z.array(z.strictObject({
+    ...playerPlaySchema.shape,
+    tick: count.min(1).max(MAX_IMPORT_EPISODE),
+    targetId: playerPlaySchema.shape.targetId.unwrap().nullable(),
+    outcome: playerOutcomeSchema,
+  })).max(MAX_IMPORT_EPISODE * MAX_PLAYER_PLAYS).optional(),
 });
 
 /**
@@ -109,7 +116,9 @@ export async function validateImport(raw: unknown): Promise<{ record: RunRecord;
     throw new ImportError('invalid_record', parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ').slice(0, 400));
   }
   const record = parsed.data as unknown as RunRecord;
-  if (record.legacy && (record.config.opposition || record.opposition || record.config.harness || record.config.clock || record.config.outageUsed || record.operatorEntries || record.oppositionDecisions || record.decisions.some((decision) => decision.roles))) throw new ImportError('invalid_record', 'legacy records cannot contain harness or operator data');
+  if (record.legacy && (record.config.opposition || record.opposition || record.config.harness || record.config.clock || record.config.outageUsed || record.operatorEntries || record.oppositionDecisions || record.sandbox || record.playerPlays || record.decisions.some((decision) => decision.roles))) throw new ImportError('invalid_record', 'legacy records cannot contain harness, operator or sandbox data');
+  const sandbox = record.config.opposition?.sandbox === true;
+  if (sandbox !== Boolean(record.sandbox) || sandbox !== Boolean(record.playerPlays) || sandbox !== Boolean(record.versions.oppositionVersion)) throw new ImportError('invalid_record', 'sandbox runs must carry matching player metadata');
   const modelOpposition = record.config.opposition?.actors.some((actor) => actor.policy === 'model') ?? false;
   if (modelOpposition !== Boolean(record.oppositionDecisions)) throw new ImportError('invalid_record', 'Model opposition must carry its recorded decisions');
   if (record.status === 'stopped') throw new ImportError('stopped_unsupported', 'stopped runs cannot be imported (a frozen world is not replayable)');
@@ -142,6 +151,7 @@ export async function validateImport(raw: unknown): Promise<{ record: RunRecord;
     if (canonicalJson(replayed.decisions.map(decisionKey)) !== canonicalJson(record.decisions.map(decisionKey))) throw new ImportError('replay_mismatch', 'decisions do not match the replayed run');
     if (canonicalJson(replayed.events) !== canonicalJson(record.events)) throw new ImportError('replay_mismatch', 'event log does not match the replayed run');
     if (canonicalJson(replayed.operatorEntries) !== canonicalJson(record.operatorEntries)) throw new ImportError('replay_mismatch', 'operator entries do not match the replayed run');
+    if (canonicalJson(replayed.playerPlays) !== canonicalJson(record.playerPlays)) throw new ImportError('replay_mismatch', 'player plays do not match the replayed run');
     if (canonicalJson(replayed.tickHashes) !== canonicalJson(record.tickHashes)) throw new ImportError('replay_mismatch', 'tick hashes do not match the replayed run');
     if (replayed.finalStateHash !== record.finalStateHash) throw new ImportError('replay_mismatch', 'finalStateHash does not match the replayed state');
     if (canonicalJson(replayed.metrics) !== canonicalJson(record.metrics)) throw new ImportError('replay_mismatch', 'metrics do not match the replayed run');

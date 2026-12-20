@@ -2,6 +2,7 @@
 import type { Difficulty, OppositionConfig, OppositionTrace, ScenarioId, ActorConfig } from './types';
 import { genericScript, type ScriptEntry } from './actors';
 import { isLegacyConfig, legacyConfig, validateOppositionConfig } from './config';
+import { PLAYER_ACTOR_ID } from './player';
 
 export interface ScenarioDef {
   id: ScenarioId;
@@ -95,22 +96,28 @@ export interface ScenarioSelection {
   opponent?: 'scripted' | 'random' | 'adaptive' | 'model' | undefined;
   coordinated?: boolean | undefined;
   trace?: OppositionTrace | undefined;
+  player?: boolean | undefined;
+  withComputer?: boolean | undefined;
 }
 
 /** Build a validated OppositionConfig. 'first-contact' with no overrides is the legacy path (identical to no config). */
 export function resolveOpposition(sel: ScenarioSelection): OppositionConfig {
   const def = SCENARIOS[sel.scenario];
   if (!def) throw new Error(`unknown scenario: ${String(sel.scenario)}`);
-  if (sel.scenario === 'first-contact' && !sel.difficulty && !sel.opponent && !sel.coordinated && !sel.trace) return legacyConfig();
-  const policy = sel.trace ? 'fixed-trace' : sel.opponent;
-  const actors = def.actors.map((a) => ({ ...a, ...(a.families ? { families: [...a.families] } : {}), ...(policy ? { policy } : {}),
+  if (!sel.player && sel.scenario === 'first-contact' && !sel.difficulty && !sel.opponent && !sel.coordinated && !sel.trace) return legacyConfig();
+  const computers = !sel.player || sel.withComputer === true;
+  const trace = computers ? sel.trace : undefined;
+  const policy = trace ? 'fixed-trace' : sel.opponent;
+  const actors: ActorConfig[] = (computers ? def.actors : []).map((a) => ({ ...a, ...(a.families ? { families: [...a.families] } : {}), ...(policy ? { policy } : {}),
     ...(sel.scenario === 'first-contact' && policy === 'model' ? { budget: 60 } : {}),
-  })) as ActorConfig[];
-  const coordinated = def.mode === 'coordinated' || sel.coordinated === true;
+  }));
+  if (sel.player) actors.push({ id: PLAYER_ACTOR_ID, policy: 'player', budget: 0 });
+  const coordinated = computers && (def.mode === 'coordinated' || sel.coordinated === true);
   const cfg: OppositionConfig = {
     scenario: sel.scenario, difficulty: sel.difficulty ?? def.difficulty, mode: coordinated ? 'coordinated' : 'independent', actors,
     ...(coordinated ? { teamBudget: def.teamBudget ?? Math.min(400, actors.reduce((s, a) => s + a.budget, 0)) } : {}),
-    ...(sel.trace ? { trace: sel.trace } : {}),
+    ...(trace ? { trace } : {}),
+    ...(sel.player ? { sandbox: true } : {}),
   };
   const v = validateOppositionConfig(cfg);
   if (isLegacyConfig(v)) throw new Error('internal: resolved config collided with legacy marker');

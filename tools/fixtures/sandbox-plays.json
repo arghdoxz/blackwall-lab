@@ -1,0 +1,5 @@
+[
+  { "tick": 6, "cardId": "availability_drop", "zoneId": "zone:operations", "targetId": "file-svc" },
+  { "tick": 8, "cardId": "integrity_drain", "zoneId": "zone:finance" },
+  { "tick": 12, "cardId": "sensor_lag", "zoneId": "zone:systems" }
+]

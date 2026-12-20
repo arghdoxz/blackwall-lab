@@ -1,6 +1,6 @@
 # Current project state
 
-**Phase 08 (Windows release) passed its automated gate on 2026-12-20. All eight phases are done.** The 0.1.0 release is **provisional and unsigned** until the unverified platform tests in `docs/release.md` pass. Commands, evidence and skips are in `docs/verification.md` (Phase 08). The approved design is `docs/phase08-plan.md`. The private GitHub repo `blackwall-lab` is the `origin` remote.
+**Phase 09 (Sandbox opposition) is implemented and functionally verified.** Its full gate is open because the 200-asset Balanced visual timing exceeded the existing 33.5 ms limit. See `docs/verification.md` for commands and results. The 0.1.0 Windows release remains **provisional and unsigned**. See `docs/release.md` for the open platform checks. The private GitHub repo `blackwall-lab` is the `origin` remote.
 
 | Phase | Status |
 |---|---|
@@ -13,6 +13,7 @@
 | 06B Terrarium overhaul | Done. Desktop workspace, distinct Operator and Spectator modes, story narration, guardian reactions, director, and Setup and Results pages. Verified by `test:visual` (96 pass, 0 fail; skips are unit-covered or recording-only). |
 | 07 Research bench | Done. `score/1` composite score, version registry, paired fixed-trace seed sweeps, cumulative budgets, crash-safe SQLite queue with stop/resume, held-out splits, byte-reproducible JSON/CSV/HTML reports with SVG charts, CLI `bench` and a web Research page. Gate: `test:bench` 9 pass, 1 skip; `test:research` passed; one bounded live Basalt smoke (2 calls). |
 | 08 Windows release | Done (provisional release). Delivered: relocatable paths, malformed-config recovery, setup API and first-run wizard, Electron 45 portable zip (sandboxed, three IPC calls), manifest and distribution scan, START-LAB flags, README and release docs. Gate: `test:release` 14/14, 293 tests, all earlier gates green, one live Basalt provider test. |
+| 09 Sandbox opposition | Implemented, full gate failed on visual frame timing. The player can queue existing fictional cards in 2D and 3D. Settled outcomes survive saves, export, replay and branching. Sandbox runs are excluded from rankings and the bench. |
 
 ## Environment change (Phase 02)
 - **Node:** upgraded with the user's authorisation from 24.12.0 to **26.15.1** (`winget install OpenJS.NodeJS.LTS`), with npm 11.21.3. This was needed for `--permission` network denial (`--allow-net`) in the isolation fixture.
@@ -162,12 +163,13 @@ tools/bench-org.ts  size/time/prompt benchmark
 - The repository is local Git on `main`. Since Phase 08 it has a private GitHub remote `origin` (`blackwall-lab`). Pushing still needs explicit approval each session. Every session ends with a verified commit. Passed gates are tagged `phase-NN-verified`.
 - The commit convention is in docs/version-control.md. Run `npm run git:setup` once per clone.
 
-## Next exact task
-**Phase 09 | Sandbox opposition is planned and not implemented.** The user plays the opposition cards by hand, in sandbox style. There is no budget, and the win, lose and score rules are unchanged. Start from `prompts/09.txt`, which points to `brief/PHASES.md` §09 and the detailed design and gate in `docs/phase09-plan.md`. The only scaffold is `packages/core/test/player-opposition.test.ts`: `it.todo` items that pass as todo. Implement them, then follow the plan's acceptance list. Keep the Phase 08 checks green:
-- `npm.cmd test`, `npm.cmd run build`, `npm.cmd run package:win` and `npm.cmd run test:release` (14 checks).
-- `npm.cmd run test:bench` (9 pass, 1 skip) and `npm.cmd run test:research` (Chrome needs the command sandbox disabled).
-- The First Contact compare: 28/25/68 completed for none/playbook/adaptive at seed 42, hashes 107dfca867a2/f2bb96e9d72f/74bdd157e6e8.
-- The legacy v1 fixture replay; `episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive`; `npx blackwall fixture`.
-- `npm.cmd run test:e2e`, `test:cinematic` and `test:visual`.
+## Phase 09 contracts
 
-Still open from Phase 08: the "Provisional until" checklist in `docs/release.md`. Pushing to `origin` needs the user's approval each session.
+- `blackwall.run/2` adds sandbox-only `sandbox: true`, `versions.oppositionVersion = sandbox-opposition/1`, and the ordered `playerPlays` trace. There is no SQLite migration. The queue is transient, so save or branch after a play has settled if it should be retained.
+- Session-protected `GET /api/runs/:id/deck`, `POST /api/runs/:id/plays`, and `DELETE /api/runs/:id/plays/:index` use the live tick and revision. Strict IDs and core eligibility checks govern placement. The defender view and prompts see evidence without play metadata, including in sandbox debug mode.
+- In Setup, enable Sandbox, choose a defender, run Begin incident, then open Deck in Observer and choose a card and target. `npm.cmd run test:sandbox` exercises the 2D and 3D workflow and captures `exports/phase09/` screenshots. The CLI schedule is in `tools/fixtures/sandbox-plays.json`.
+- The Phase 09 gate uses Adaptive rules and fake model requests for the boundary tests. Live sandbox inference has not been exercised. First Contact baseline hashes and Adaptive Duel seed 41–45 histories are preserved.
+
+## Next exact task
+
+Resolve the 200-asset Balanced timing check before tagging Phase 09. Build the web UI and run `npm.cmd run test:visual` in isolation, then inspect frame interval and submission p95 in `exports/phase06b/after/render-metrics.json`. Once the gate passes, the next release task is the clean-machine portable launch in `docs/release.md`. Pushing to `origin` requires explicit approval.

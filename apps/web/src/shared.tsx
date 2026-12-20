@@ -43,6 +43,8 @@ export const msg = (e: unknown) => (e instanceof ApiError || e instanceof Error 
 export function eventSummary(e: TimelineEvent): { result: string; cls: string; sym: string; action: string; target: string; detail: string } {
   const d = e.data as Record<string, any>;
   switch (e.type) {
+    case 'opposition_play': return { result: 'opposition play', cls: 'dim', sym: '?', action: String(d.cardId ?? ''), target: String(d.targetId ?? d.zoneId ?? ''), detail: String(d.actorId ?? '') };
+    case 'opposition_refused': return { result: 'opposition refused', cls: 'warn', sym: '?', action: String(d.cardId ?? ''), target: '', detail: String(d.reason ?? '') };
     case 'decision_accepted': return { result: 'accepted', cls: 'ok', sym: '✔', action: d.decision?.action ?? '', target: d.decision?.targetId ?? '', detail: d.decision?.explanation ?? '' };
     case 'decision_rejected': return { result: 'rejected', cls: 'bad', sym: '✖', action: '', target: '', detail: String(d.reason ?? '') };
     case 'missed_decision': return { result: 'missed', cls: 'warn', sym: '○', action: '', target: '', detail: `${d.code}: ${d.message ?? ''}` };

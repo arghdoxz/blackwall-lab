@@ -26,7 +26,7 @@ export function proposeLessons(record: RunRecord): Lesson[] {
   for (const decision of record.decisions) if (decision.status === 'accepted' && decision.candidate) choices.set(decision.tick, decision.candidate);
   for (const event of record.events) {
     if (event.type !== 'verification_failed') continue;
-    const prior = record.events.findLast((candidate) => candidate.seq < event.seq && candidate.type === 'evidence' && candidate.data.assetId === event.data.targetId && ['integrity_drop', 'availability_drop'].includes(String(candidate.data.kind)));
+    const prior = record.events.findLast((candidate) => candidate.seq < event.seq && candidate.type === 'evidence' && candidate.data.assetId === event.data.targetId && ['integrity_drop', 'availability_drop', 'availability_decline'].includes(String(candidate.data.kind)));
     if (!prior) continue;
     for (const next of record.events) {
       if (next.seq <= event.seq || next.type !== 'verification_passed' || next.tick > event.tick + 12 || !['quarantine', 'suspend', 'release'].includes(String(next.data.action))) continue;
@@ -46,8 +46,8 @@ function withLesson(p: DefenderProjection, lesson: Lesson): Decision {
   if (lesson.prefer === 'release') {
     if (adaptive.action !== 'release' || !p.failedApproaches.some((failed) => failed.targetId === adaptive.targetId && failed.action === lesson.failed)) return fallback;
     const targetId = adaptive.targetId;
-    const evidenceKind = lesson.counter === 'integrity' ? 'integrity_drop' : 'availability_drop';
-    if (!p.evidence.some((event) => event.assetId === targetId && event.kind === evidenceKind)) return fallback;
+    const evidenceKinds = lesson.counter === 'integrity' ? ['integrity_drop'] : ['availability_drop', 'availability_decline'];
+    if (!p.evidence.some((event) => event.assetId === targetId && evidenceKinds.includes(event.kind))) return fallback;
     return adaptive;
   }
   const issue = p.unresolvedIssues.find((value) => value.counter === lesson.counter && p.failedApproaches.some((failed) => failed.targetId === value.targetId && failed.action === lesson.failed));

@@ -3,7 +3,7 @@ import type { GraphNode, RunView, Snapshot } from './api';
 import { Icon, assetIconFor } from './design/icons';
 import './operations-map.css';
 
-type Props = { run: RunView; snapshot: Snapshot | undefined; before: Snapshot | undefined; assetId: string | null; theme?: 'light' | 'dark' | 'system'; onSelect: (id: string) => void };
+type Props = { run: RunView; snapshot: Snapshot | undefined; before: Snapshot | undefined; assetId: string | null; theme?: 'light' | 'dark' | 'system'; onSelect: (id: string) => void; targets?: ReadonlyMap<string, string> | undefined };
 type Asset = Snapshot['assets'][number];
 type Status = 'ok' | 'flag' | 'degraded';
 type Box = { x: number; y: number; width: number; height: number };
@@ -50,7 +50,7 @@ function trace(graph: Map<string, GraphNode>, id: string | null): Set<string> {
   return result;
 }
 
-export function OperationsMap({ run, snapshot, before, assetId, onSelect }: Props) {
+export function OperationsMap({ run, snapshot, before, assetId, onSelect, targets }: Props) {
   const [department, setDepartment] = useState('');
   const [query, setQuery] = useState('');
   const [zoom, setZoom] = useState<number | null>(null);
@@ -218,9 +218,9 @@ export function OperationsMap({ run, snapshot, before, assetId, onSelect }: Prop
               const icon = assetIconFor(asset.kind, asset.id);
               const kind = asset.id.startsWith('id-') ? 'identity' : asset.kind;
               const controls = [asset.restricted && 'restricted', asset.quarantined && 'quarantined', asset.suspended && 'suspended'].filter(Boolean).join(', ');
-              return <button key={asset.id} type="button" data-testid={`map-node-${asset.id}`} data-status={status} data-changed={changed.has(asset.id)} data-kind={kind}
+              return <button key={asset.id} type="button" data-testid={`map-node-${asset.id}`} data-sandbox-target={targets?.has(asset.id)} disabled={targets !== undefined && !targets.has(asset.id)} data-status={status} data-changed={changed.has(asset.id)} data-kind={kind}
                 className={`opmap-node opmap-${status} opmap-kind-${kind} opmap-${mode}${statusChanges.has(asset.id) ? ' opmap-changed' : ''}${focus.size && !focus.has(asset.id) ? ' opmap-dim' : ''}`}
-                style={position(box)} title={`${asset.label} · ${label}${controls ? ` · ${controls}` : ''}`} aria-label={`${asset.label}, ${label}`} aria-pressed={assetId === asset.id} onClick={() => onSelect(asset.id)}>
+                style={position(box)} title={`${asset.label} · ${label}${controls ? ` · ${controls}` : ''}`} aria-label={`${asset.label}, ${label}${targets?.has(asset.id) ? ", eligible card target" : ""}`} aria-pressed={assetId === asset.id} onClick={() => onSelect(asset.id)}>
                 <span className="opmap-ico" aria-hidden="true"><Icon name={icon} size={mode === 'dot' ? 14 : 15} /></span>
                 {mode !== 'dot' && <strong>{asset.label}</strong>}
                 {mode === 'card' && <small><span aria-hidden="true">{symbol}</span> {label}{controls && ` · ${controls}`}</small>}

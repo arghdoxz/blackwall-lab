@@ -14,7 +14,7 @@ const DEFENDER_OPTS: { value: DefenderKind; label: string }[] = [
 ];
 
 export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }: {
-  run: RunView | null; runId: string | null; busy: boolean; selectedTick: number | null; useMock: boolean; onSwitch: (id: string) => void;
+  run: RunView | null; runId: string | null; busy: boolean; selectedTick: number | null; useMock: boolean; onSwitch: (id: string, sandbox?: true) => void;
 }) {
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [label, setLabel] = useState('');
@@ -40,14 +40,14 @@ export function SavesPanel({ run, runId, busy, selectedTick, useMock, onSwitch }
   });
   const doLoad = (id: string) => guard(async () => {
     const r = await api.load(id);
-    setNote({ ok: true, text: `Loaded save ${id} as run ${r.id}.` }); onSwitch(r.id);
+    setNote({ ok: true, text: `Loaded save ${id} as run ${r.id}.` }); onSwitch(r.id, r.sandbox);
   });
   const branchTick = tickText.trim() === '' ? run?.tick ?? 0 : Number(tickText);
   const tickOk = Number.isInteger(branchTick) && branchTick >= 0 && !!run && branchTick <= run.tick;
   const doBranch = () => guard(async () => {
     if (!tickOk) throw new Error(`Branch tick must be a whole number from 0 to ${run?.tick ?? 0}.`);
     const r = await api.branch(runId!, branchTick, branchDef || run?.defenderKind || 'playbook', run?.source === 'mock' || useMock);
-    setNote({ ok: true, text: `Branched run ${r.id} from ${r.parentId} at tick ${branchTick}.` }); onSwitch(r.id);
+    setNote({ ok: true, text: `Branched run ${r.id} from ${r.parentId} at tick ${branchTick}.` }); onSwitch(r.id, r.sandbox);
   });
   const doExport = () => guard(async () => {
     const blob = await api.exportBlob(runId!);

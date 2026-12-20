@@ -3,6 +3,7 @@ import { Rng, type RngStreamInfo } from '../rng';
 import type { OrgSpec } from '../org/types';
 import { CARD_BY_ID, CARDS, DEFAULT_FAMILIES, type CardDef, type CardMem } from './cards';
 import { adaptiveChoose, makeFixedTrace, makeScripted, parsePlay, randomChoose, type ActorImpl } from './actors';
+import { MAX_PLAYER_PLAYS, PLAYER_ACTOR_ID, playerPlaySchema, type PlayerOutcome } from './player';
 import { SCENARIOS, scriptFor } from './scenarios';
 import { buildWorld, eligibleIn, isResolvable, type OppWorld } from './zones';
 import type { Difficulty, HistoryEntry, LegalPlay, OpponentObservation, OppositionConfig, OppositionSummary } from './types';
@@ -67,7 +68,7 @@ export class Opposition {
     this.rng = new Rng(seed, 'opposition');
     for (const a of cfg.actors) {
       this.actorRng.set(a.id, new Rng(seed, `opp:${a.id}`));
-      this.ledger.set(a.id, { budget: Math.round(a.budget * this.preset.budgetScale), spent: 0, plays: 0 });
+      this.ledger.set(a.id, { budget: a.policy === 'player' ? 0 : Math.round(a.budget * this.preset.budgetScale), spent: 0, plays: 0 });
     }
     this.team = cfg.mode === 'coordinated' ? { budget: Math.round((cfg.teamBudget ?? 0) * this.preset.budgetScale), spent: 0 } : null;
     const turns = new Set<string>();
@@ -153,12 +154,22 @@ export class Opposition {
       const fam = new Set<string>(actor.families ?? DEFAULT_FAMILIES);
       list = [];
       for (const def of CARDS) {
-        if (!fam.has(def.family)) continue;
+        if (actor.policy === 'player' ? def.benign : !fam.has(def.family)) continue;
         for (const z of this.world.zoneIds) if (isResolvable(def, this.world, z)) list.push({ cardId: def.id, zoneId: z, cost: def.cost });
       }
       this.legalCache.set(actorId, list);
     }
     return list;
+  }
+
+  playerDeck() {
+    if (!this.cfg.sandbox) return null;
+    const legal = this.legalFor(PLAYER_ACTOR_ID);
+    const eligible: Record<string, Record<string, string[]>> = Object.create(null);
+    const cards = CARDS.filter((card) => !card.benign).map(({ id, label, family, duration, damaging, needsCarrier }) => ({ id, label, family, duration, damaging, needsCarrier }));
+    for (const card of cards) eligible[card.id] = Object.create(null);
+    for (const { cardId, zoneId } of legal) eligible[cardId]![zoneId] = eligibleIn(CARD_BY_ID.get(cardId)!, this.world, zoneId).map((asset) => asset.id);
+    return { cards, zones: this.world.zoneIds.map((id) => ({ id })), eligible };
   }
 
   private observe(actorId: string, tick: number): OpponentObservation {
@@ -176,11 +187,11 @@ export class Opposition {
   }
 
   // ---------------------------------------------------------------- turns
-  private resolve(def: CardDef, zoneId: string): { targetId: string; auxId: string | null } {
+  private resolve(def: CardDef, zoneId: string, explicitTarget?: string): { targetId: string; auxId: string | null } {
     const elig = eligibleIn(def, this.world, zoneId);
     const ti = this.rng.int(0, Math.max(0, elig.length - 1)); // always two draws per resolution
     const ai = this.rng.int(0, 1_000_000);
-    const targetId = elig[ti]!.id;
+    const targetId = explicitTarget ?? elig[ti]!.id;
     let auxId: string | null = null;
     if (def.id === 'session_risk') {
       const inZone = (this.world.byZone.get(zoneId) ?? []).filter((a) => a.kind !== 'session');
@@ -194,8 +205,8 @@ export class Opposition {
     return { targetId, auxId };
   }
 
-  private spawn(actorId: string, def: CardDef, zoneId: string, tick: number, log: OppLog): CardInst {
-    const { targetId, auxId } = this.resolve(def, zoneId);
+  private spawn(actorId: string, def: CardDef, zoneId: string, tick: number, log: OppLog, resolved = this.resolve(def, zoneId)): CardInst {
+    const { targetId, auxId } = resolved;
     const uid = this.insts.length;
     const playIdx = this.plays.length;
     const inst: CardInst = {
@@ -206,6 +217,29 @@ export class Opposition {
     this.plays.push({ tick, actorId, cardId: def.id, family: def.family, zoneId, targetId, cost: def.cost, reward: null, uid });
     log('opposition_play', { actorId, cardId: def.id, zoneId, targetId, cost: def.cost });
     return inst;
+  }
+
+  private playerTurn(raw: unknown, index: number, tick: number, log: OppLog): PlayerOutcome {
+    const refuse = (reason: Exclude<PlayerOutcome, 'played'>, cardId?: string) => {
+      this.refuse(log, PLAYER_ACTOR_ID, reason, cardId);
+      return reason;
+    };
+    const play = playerPlaySchema.safeParse(raw);
+    if (index >= MAX_PLAYER_PLAYS) return refuse('player_cap', play.data?.cardId);
+    if (!play.success) return refuse('illegal_play');
+    const { cardId, zoneId, targetId } = play.data;
+    if (!parsePlay({ cardId, zoneId }, this.legalFor(PLAYER_ACTOR_ID)).ok) return refuse('illegal_play', cardId);
+    const def = CARD_BY_ID.get(cardId)!;
+    if (targetId !== undefined && !eligibleIn(def, this.world, zoneId).some((asset) => asset.id === targetId)) return refuse('bad_target', cardId);
+    const resolved = this.resolve(def, zoneId, targetId);
+    if (this.active(tick).some((instance) => instance.actorId === PLAYER_ACTOR_ID && instance.cardId === cardId && instance.targetId === resolved.targetId)) {
+      return refuse('player_duplicate_active', cardId);
+    }
+    const ledger = this.ledger.get(PLAYER_ACTOR_ID)!;
+    ledger.spent += def.cost;
+    ledger.plays++;
+    this.spawn(PLAYER_ACTOR_ID, def, zoneId, tick, log, resolved);
+    return 'played';
   }
 
   private refuse(log: OppLog, actorId: string, reason: string, cardId?: unknown): void {
@@ -247,11 +281,16 @@ export class Opposition {
       .map((actor) => ({ actorId: actor.id, observation: this.observe(actor.id, tick) }));
   }
 
-  turn(tick: number, log: OppLog, modelPlays?: ReadonlyMap<string, import('./types').ModelPlay>): void {
-    if (this.start === null) return;
+  turn(tick: number, log: OppLog, modelPlays?: ReadonlyMap<string, import('./types').ModelPlay>, playerPlays: readonly unknown[] = []): PlayerOutcome[] {
+    if (this.start === null) return [];
     this.ambient(tick, log);
     const usedZones = new Set<string>();
+    let playerOutcomes: PlayerOutcome[] = [];
     for (const actor of this.cfg.actors) {
+      if (actor.policy === 'player') {
+        playerOutcomes = playerPlays.map((play, index) => this.playerTurn(play, index, tick, log));
+        continue;
+      }
       const impl = this.impl.get(actor.id)!;
       if (!impl.scheduled) {
         if (tick < (this.nextTurn.get(actor.id) ?? 0)) continue;
@@ -288,6 +327,7 @@ export class Opposition {
       if (this.team) this.team.spent += def.cost;
       this.spawn(actor.id, def, parsed.play.zoneId, tick, log);
     }
+    return playerOutcomes;
   }
 
   // ---------------------------------------------------------------- effects support
@@ -326,7 +366,7 @@ export class Opposition {
       actors: this.cfg.actors.map((a) => {
         const l = this.ledger.get(a.id)!;
         const h = harmBy.get(a.id) ?? { harm: 0, neut: 0 };
-        return { id: a.id, policy: a.policy, budget: this.team ? teamCap : l.budget, spent: l.spent, plays: l.plays, harmDealt: h.harm, neutralized: h.neut };
+        return { id: a.id, policy: a.policy, budget: this.team && a.policy !== 'player' ? teamCap : l.budget, spent: l.spent, plays: l.plays, harmDealt: h.harm, neutralized: h.neut };
       }),
       ...(this.team ? { team: { ...this.team } } : {}),
       plays: this.plays.map((p) => ({ tick: p.tick, actorId: p.actorId, cardId: p.cardId, family: p.family, zoneId: p.zoneId, targetId: p.targetId, cost: p.cost, reward: p.reward, neutralized: this.insts[p.uid]!.neutralized })),

@@ -17,6 +17,7 @@ export interface SceneFrame {
   assets: Map<string, Asset>;
   edges: Map<string, 'active' | 'idle' | 'interrupted'>;
   selected: string | null;
+  targets?: ReadonlyMap<string, string> | undefined;
   guardian: {
     state: 'monitoring' | 'investigating' | 'waiting' | 'evaluating' | 'acting' | 'verifying' | 'unsuccessful' | 'adaptation' | 'recovery' | 'unavailable';
     target: string | null;
@@ -170,9 +171,9 @@ export const defenderSceneEvents = new Set([
   'missed_decision', 'verification_failed', 'verification_passed', 'restore_completed', 'restore_failed', 'run_frozen',
 ]);
 
-export function projectScene({ run, snapshot, before, layout, selected, event, live }: {
+export function projectScene({ run, snapshot, before, layout, selected, event, live, targets }: {
   run: RunView; snapshot: Snapshot; before?: Snapshot | undefined; layout: SceneLayout;
-  selected: string | null; event?: TimelineEvent | null | undefined; live: boolean;
+  selected: string | null; event?: TimelineEvent | null | undefined; live: boolean; targets?: ReadonlyMap<string, string> | undefined;
 }): SceneFrame {
   const assets = new Map(snapshot.assets.map((asset) => [asset.id, asset]));
   const visibleId = (id: unknown) => typeof id === 'string' && assets.has(id) ? id : null;
@@ -303,7 +304,7 @@ export function projectScene({ run, snapshot, before, layout, selected, event, l
         : now === 0 ? 'Step through routine work, then begin the incident.'
         : guardian.state === 'monitoring' && current.some(({ type }) => type === 'job_completed') ? 'People are completing routine work'
           : guardian.label;
-  return { layout, assets, edges, selected: visibleId(selected), guardian, signals, stage,
+  return { layout, assets, edges, selected: visibleId(selected), targets, guardian, signals, stage,
     incidents: incidents.sort((a, b) => Number(b.privileged) - Number(a.privileged)), staff, caption, tick: now,
     focusEvent: major?.seq ?? null, focusTarget: formation ?? null };
 }

@@ -27,7 +27,7 @@ export function OppositionPicker({ disabled, selection, onChange }: {
       <legend>Opposition setup</legend>
       {error && <p className="warn small" role="status">Scenario options unavailable. First Contact is selected.</p>}
       <label>Scenario
-        <select value={selection.scenario} onChange={(e) => onChange({ scenario: e.target.value })}>
+        <select value={selection.scenario} onChange={(e) => onChange({ scenario: e.target.value, ...(selection.player ? { player: true, withComputer: selection.withComputer ?? false } : {}) })}>
           {(options?.scenarios ?? [{ id: 'first-contact' }]).map(({ id }) =>
             <option key={id} value={id}>{id === 'first-contact' ? 'First Contact' : title(id)}</option>,
           )}
@@ -43,8 +43,16 @@ export function OppositionPicker({ disabled, selection, onChange }: {
           {options?.difficulties.map((id) => <option key={id} value={id}>{title(id)}</option>)}
         </select>
       </label>
+      <label className="check"><input type="checkbox" checked={selection.player ?? false}
+        onChange={(event) => onChange({ ...selection, player: event.target.checked, withComputer: false })} />
+        Sandbox: play the opposition yourself
+      </label>
+      {selection.player && <label className="check"><input type="checkbox" checked={selection.withComputer ?? false}
+        onChange={(event) => onChange({ ...selection, withComputer: event.target.checked })} />
+        Keep computer opponents
+      </label>}
       <label>Opponent policy
-        <select value={selection.opponent ?? ''} onChange={(e) => {
+        <select disabled={selection.player && !selection.withComputer} value={selection.opponent ?? ''} onChange={(e) => {
           const { opponent: _opponent, ...rest } = selection;
           const opponent = e.target.value as Opponent | '';
           onChange(opponent ? { ...rest, opponent } : rest);
@@ -54,10 +62,10 @@ export function OppositionPicker({ disabled, selection, onChange }: {
         </select>
       </label>
       <label className="check">
-        <input type="checkbox" checked={selection.coordinated ?? false} onChange={(e) => {
+        <input type="checkbox" disabled={selection.player && !selection.withComputer} checked={selection.coordinated ?? false} onChange={(e) => {
           const { coordinated: _coordinated, ...rest } = selection;
           onChange(e.target.checked ? { ...rest, coordinated: true } : rest);
-        }} /> Require a shared budget
+        }} /> {selection.player ? "Require a shared computer budget" : "Require a shared budget"}
       </label>
     </fieldset>
   );
@@ -79,7 +87,7 @@ export function OppositionPanel({ opposition }: { opposition: OppositionSummary 
           <thead><tr><th>Actor</th><th>Policy</th><th>Points spent</th><th>Plays</th><th>Harm</th><th>Neutralized</th></tr></thead>
           <tbody>{opposition.actors.map((actor) => (
             <tr key={actor.id}><th scope="row">{actor.id}</th><td>{title(actor.policy)}</td>
-              <td>{actor.spent}{opposition.team ? '' : `/${actor.budget}`}</td><td>{actor.plays}</td><td>{actor.harmDealt}</td><td>{actor.neutralized}</td>
+              <td>{actor.policy === 'player' ? 'No budget' : `${actor.spent}${opposition.team ? '' : `/${actor.budget}`}`}</td><td>{actor.plays}</td><td>{actor.harmDealt}</td><td>{actor.neutralized}</td>
             </tr>
           ))}</tbody>
         </table>

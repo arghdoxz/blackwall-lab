@@ -2,7 +2,7 @@
 export const DIFFICULTIES = ['easy', 'normal', 'hard', 'progressive'] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
 
-export const ACTOR_POLICIES = ['scripted', 'fixed-trace', 'random', 'adaptive', 'model'] as const;
+export const ACTOR_POLICIES = ['scripted', 'fixed-trace', 'random', 'adaptive', 'model', 'player'] as const;
 export type ActorPolicy = (typeof ACTOR_POLICIES)[number];
 
 export const SCENARIO_IDS = [
@@ -23,6 +23,7 @@ export interface OppositionConfig {
   actors: ActorConfig[];
   teamBudget?: number;
   trace?: OppositionTrace;
+  sandbox?: true;
 }
 
 export interface OppositionSummary {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ACTOR_POLICIES, DIFFICULTIES, SCENARIO_IDS, type OppositionConfig } from './types';
 import { CARD_FAMILIES, CARD_ID_PATTERN } from './cards';
+import { PLAYER_ACTOR_ID } from './player';
 
 const ACTOR_ID = /^[a-z0-9-]{1,24}$/;
 
@@ -12,10 +13,17 @@ export const actorConfigSchema = z
   .object({
     id: z.string().regex(ACTOR_ID),
     policy: z.enum(ACTOR_POLICIES),
-    budget: z.number().int().min(0).max(200),
+    budget: z.number().optional(),
     families: z.array(z.enum(CARD_FAMILIES as unknown as [string, ...string[]])).max(12).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((actor, ctx) => {
+    if ((actor.id === PLAYER_ACTOR_ID) !== (actor.policy === 'player')) ctx.addIssue({ code: 'custom', message: 'player is reserved for the player policy' });
+    if (actor.policy === 'player' ? actor.families !== undefined : actor.budget === undefined || !Number.isInteger(actor.budget) || actor.budget < 0 || actor.budget > 200) {
+      ctx.addIssue({ code: 'custom', message: 'player uses the full deck; computer budgets must be integers from 0 to 200' });
+    }
+  })
+  .transform((actor) => ({ ...actor, budget: actor.policy === 'player' ? 0 : actor.budget! }));
 export const oppositionConfigSchema = z
   .object({
     scenario: z.enum(SCENARIO_IDS),
@@ -24,12 +32,14 @@ export const oppositionConfigSchema = z
     actors: z.array(actorConfigSchema).min(1).max(8),
     teamBudget: z.number().int().min(0).max(400).optional(),
     trace: traceSchema.optional(),
+    sandbox: z.literal(true).optional(),
   })
   .strict()
   .superRefine((c, ctx) => {
     const ids = new Set(c.actors.map((a) => a.id));
     if (ids.size !== c.actors.length) ctx.addIssue({ code: 'custom', message: 'duplicate actor id' });
     if (ids.has('ambient')) ctx.addIssue({ code: 'custom', message: 'ambient is reserved for scenario events' });
+    if (ids.has(PLAYER_ACTOR_ID) !== (c.sandbox === true)) ctx.addIssue({ code: 'custom', message: 'sandbox requires one player actor' });
     const needsTrace = c.actors.some((a) => a.policy === 'fixed-trace');
     if (needsTrace !== (c.trace !== undefined)) ctx.addIssue({ code: 'custom', message: 'trace is required iff an actor is fixed-trace' });
     if (c.teamBudget !== undefined && c.mode !== 'coordinated') ctx.addIssue({ code: 'custom', message: 'teamBudget is coordinated-only' });

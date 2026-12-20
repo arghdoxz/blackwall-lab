@@ -16,6 +16,7 @@ import { Opposition } from './opposition/opposition';
 import { CARD_BY_ID, cardNoise } from './opposition/cards';
 import { isLegacyConfig, validateOppositionConfig } from './opposition/config';
 import type { OppositionConfig, OppositionSummary } from './opposition/types';
+import type { PlayerOutcome, PlayerPlay } from './opposition/player';
 
 const EVIDENCE_WINDOW = 20;
 const VERIFY_MAX = 10;
@@ -63,6 +64,7 @@ export interface AdvanceResult {
   tick: number;
   decisionNeeded: boolean;
   reason: string;
+  playerOutcomes?: PlayerOutcome[];
 }
 export interface ApplyResult {
   accepted: boolean;
@@ -164,6 +166,7 @@ export class Engine {
   oppositionSummary(): OppositionSummary | null {
     return this.opp ? this.opp.summary() : null;
   }
+  playerDeck() { return this.opp?.playerDeck() ?? null; }
 
   get incidentStartTick(): number | null {
     return this.incident.startTick;
@@ -213,7 +216,7 @@ export class Engine {
     return this.frozen || this.complete ? [] : this.opp?.modelTurns(this.tick + 1) ?? [];
   }
 
-  advance(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>): AdvanceResult {
+  advance(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>, playerPlays?: readonly PlayerPlay[]): AdvanceResult {
     if (this.frozen || this.complete) return { advanced: false, tick: this.tick, decisionNeeded: false, reason: this.frozen ? 'frozen' : 'complete' };
     this.tick++;
     this.revision++;
@@ -226,7 +229,7 @@ export class Engine {
     this.background();
     this.maintenance();
     this.completeRestores();
-    this.applyCards(modelPlays);
+    const playerOutcomes = this.applyCards(modelPlays, playerPlays);
     this.processJobs();
     this.updateTraffic();
     this.updateIssues();
@@ -243,7 +246,7 @@ export class Engine {
     else if (this.budgetRemaining() <= 0) reason = 'budget_exhausted';
     const decisionNeeded = reason === 'decision_needed';
     if (!decisionNeeded) this.log('no_decision_requested', { reason });
-    return { advanced: true, tick: this.tick, decisionNeeded, reason };
+    return { advanced: true, tick: this.tick, decisionNeeded, reason, ...(playerOutcomes?.length ? { playerOutcomes } : {}) };
   }
 
   // ---------------------------------------------------------------- dynamics
@@ -306,9 +309,9 @@ export class Engine {
     }
     return pool.length ? pool[uid % pool.length]! : null;
   }
-  private applyOppCards(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>): void {
+  private applyOppCards(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>, playerPlays?: readonly PlayerPlay[]): PlayerOutcome[] {
     const opp = this.opp!;
-    opp.turn(this.tick, (type, data) => { this.log(type, data); }, modelPlays);
+    const playerOutcomes = opp.turn(this.tick, (type, data) => { this.log(type, data); }, modelPlays, playerPlays);
     this.lagZones = opp.lagByZone(this.tick);
     this.resist = new Set();
     this.oppTraffic = {};
@@ -348,11 +351,12 @@ export class Engine {
       if (dmg > 0) this.log('opposition_effect', { uid: inst.uid, targetId: hitId, amount: dmg });
     }
     opp.finalize(this.tick);
+    return playerOutcomes;
   }
 
-  private applyCards(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>): void {
+  private applyCards(modelPlays?: ReadonlyMap<string, import('./opposition/types').ModelPlay>, playerPlays?: readonly PlayerPlay[]): PlayerOutcome[] | undefined {
     if (!this.incident.begun) return;
-    if (this.opp) { this.applyOppCards(modelPlays); return; }
+    if (this.opp) return this.applyOppCards(modelPlays, playerPlays);
     for (const c of this.cards) {
       const target = this.asset(c.targetId);
       if (c.kind === 'benign') {
@@ -531,7 +535,9 @@ export class Engine {
         if (!open) {
           if (val < ALERT_BELOW) {
             this.issues.set(key, { key, targetId: a.id, counter, sinceTick: this.tick, state: 'new', trend });
-            this.addEvidence({ kind: counter === 'integrity' ? 'integrity_drop' : 'availability_drop', assetId: a.id, value: val });
+            // The legacy availability evidence label is also a card ID. Keep sandbox evidence independent of that ID.
+            const availabilityKind = this.opp?.cfg.sandbox ? 'availability_decline' : 'availability_drop';
+            this.addEvidence({ kind: counter === 'integrity' ? 'integrity_drop' : availabilityKind, assetId: a.id, value: val });
           }
         } else if (val >= ALERT_BELOW) {
           this.issues.delete(key);

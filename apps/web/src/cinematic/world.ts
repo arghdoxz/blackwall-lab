@@ -176,6 +176,20 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
   selection.frustumCulled = false;
   group.add(selection);
 
+  let targetMarkers: THREE.InstancedMesh | undefined;
+  function showTargetMarkers() {
+    if (!targetMarkers) {
+      const geometry = new THREE.RingGeometry(0.73, 0.88, 4).rotateX(-Math.PI / 2);
+      resources.add(geometry);
+      targetMarkers = new THREE.InstancedMesh(geometry, ringMaterial, Math.max(1, layout.assets.length));
+      targetMarkers.frustumCulled = false;
+      group.add(targetMarkers);
+    }
+    targetMarkers.visible = true;
+    targetMarkers.count = 0;
+    return targetMarkers;
+  }
+
   // Impostor blocks and their district summaries for large organizations at a distance.
   const impostorGeometry = geometries.round;
   const impostors = new THREE.InstancedMesh(impostorGeometry, matte, Math.max(1, layout.districts.length));
@@ -288,11 +302,22 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
       }
       highways.update(next.edges);
       affected = new Set<number>();
+      const targets = next.targets?.size ? next.targets : undefined;
+      const markers = targets ? showTargetMarkers() : undefined;
+      if (!markers && targetMarkers) targetMarkers.visible = false;
       for (const [i, asset] of layout.assets.entries()) {
         const damage = next.stage.damage.get(asset.id) ?? 0;
         const current = next.assets.get(asset.id);
         const controlled = current && (current.restricted || current.quarantined || current.suspended);
-        if (damage > 0 || controlled) affected.add(i);
+        const eligible = targets?.has(asset.id) ?? false;
+        if (damage > 0 || controlled || eligible) affected.add(i);
+        if (eligible && markers) {
+          dummy.position.set(asset.x, 0.28, asset.z);
+          dummy.scale.setScalar(1);
+          dummy.rotation.set(0, 0, 0);
+          dummy.updateMatrix();
+          markers.setMatrixAt(markers.count++, dummy.matrix);
+        }
         const tier = Math.min(5, Math.round(damage * 5));
         if (tier !== states[i]!.tier) { states[i]!.tier = tier; applyAsset(i); }
       }
@@ -302,6 +327,7 @@ export function createWorld(scene: THREE.Scene, layout: SceneLayout, quality: Qu
         for (const id of next.stage.hitTargets) { const i = assetIndex.get(id); if (i !== undefined) timers.set(i, { kind: 'shake', start: null }); }
         for (const id of next.stage.restoredTargets) { const i = assetIndex.get(id); if (i !== undefined) timers.set(i, { kind: 'cheer', start: null }); }
       }
+      if (markers) markers.instanceMatrix.needsUpdate = true;
       updateVisibility();
       writeImpostors(next);
     },

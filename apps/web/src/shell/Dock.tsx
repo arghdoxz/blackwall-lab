@@ -79,7 +79,8 @@ export function Dock({ c }: { c: Console }) {
           <span className="pill" data-testid="run-state" data-activity={run.activity} data-status={run.status}>{run.status === 'complete' ? '■ Complete' : run.status === 'stopped' ? '■ Frozen' : run.pausePending ? '❙❙ Finishing tick' : busy ? '▶ Running' : '❙❙ Paused'}</span>
           <span className={`pill ${run.incidentStarted ? 'wait' : 'normal'}`}>{run.incidentStarted ? '▲ Incident active' : '● Normal operations'}</span>
           <span className="muted">{run.clock.mode === 'turn' ? 'Turn mode' : 'Real time'} · Seed {run.seed}</span>
-          {run.assisted && <span className="tag mock">Assisted</span>}
+          {run.sandbox && <span className="tag obs">Sandbox</span>}
+          {!run.sandbox && run.assisted && <span className="tag mock">Assisted</span>}
           <span>Origin: <strong>{run.originLabel}</strong> {run.source === 'mock' && <span className="tag mock">MOCK</span>}{run.source === 'live' && <span className="tag live">LIVE</span>}{run.source === 'imported' && <span className="tag mock">imported (unverified telemetry)</span>}</span>
           {run.lastLatencyMs !== null && <span>Last decision: {run.lastLatencyMs} ms</span>}
           {run.decisionInFlight && <span className="pill wait" role="status">⏳ waiting for model… {Math.floor(run.decisionElapsedMs / 1000)}s</span>}

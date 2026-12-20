@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { SandboxDeckPanel, useSandboxDeck } from '../SandboxDeck';
 import { OperationsMap } from '../OperationsMap';
 import { CinematicBoundary } from '../shared';
 import { Icon } from '../design/icons';
@@ -57,8 +58,21 @@ export function SimulationPage({ c, active }: { c: Console; active: boolean }) {
   const hud = (extra: { glyph: typeof storyGlyph; emote?: import('../design/GuardianGlyph').GuardianEmote | undefined; camera?: React.ReactNode; pick?: React.ReactNode }) =>
     <SpectatorHud c={c} story={story} glyph={extra.glyph} emote={extra.emote} camera={extra.camera} pick={extra.pick}
       presenting={presenting} onPresent={() => present(!presenting)} drawer={drawer} onDrawer={() => setDrawer(!drawer)} />;
-  const board = run && <Storyboard run={run} snapshot={snapshot} story={story} glyph={storyGlyph} assetId={visibleAsset} onSelect={selectAsset} hud={hud({ glyph: storyGlyph })} />;
-  const map = run && <OperationsMap key={run.id} run={run} snapshot={snapshot} before={before} assetId={visibleAsset} theme={theme} onSelect={selectAsset} />;
+  const [deckRun, setDeckRun] = useState<string | null>(null);
+  const sandbox = run?.sandbox === true && view === 'observer';
+  const deckOpen = sandbox && deckRun === run?.id;
+  const deck = useSandboxDeck(run, sandbox && active, inspectTick !== null);
+  const targets = deckOpen && deck.zones ? deck.targets : undefined;
+  const pickAsset = (id: string) => {
+    if (targets) {
+      const zone = targets.get(id);
+      if (zone) deck.queue(zone, id);
+      return;
+    }
+    selectAsset(id);
+  };
+  const board = run && <Storyboard run={run} snapshot={snapshot} story={story} glyph={storyGlyph} assetId={visibleAsset} onSelect={pickAsset} targets={targets} hud={hud({ glyph: storyGlyph })} />;
+  const map = run && <OperationsMap key={run.id} run={run} snapshot={snapshot} before={before} assetId={visibleAsset} theme={theme} onSelect={pickAsset} targets={targets} />;
   const replay = inspectTick !== null;
   const showInspector = operator && open;
 
@@ -87,11 +101,17 @@ export function SimulationPage({ c, active }: { c: Console; active: boolean }) {
             : <CinematicBoundary key={`${run.id}/${run.view}`} fallback={spectator ? board : map}>
               <Suspense fallback={<section className="panel" aria-live="polite">Loading the 3D terrarium…</section>}>
                 <CinematicView run={run} snapshot={snapshot} before={before} selected={visibleAsset} event={sel}
-                  live={inspectTick === null} animate={inspectTick === null || replayPlaying} theme={theme} onSelect={selectAsset} fallback={spectator ? board : map}
+                  live={inspectTick === null} animate={inspectTick === null || replayPlaying} theme={theme} onSelect={pickAsset} targets={targets} fallback={spectator ? board : map}
                   spectator={spectator} directorDefault={spectator}
                   renderOverlay={spectator ? (ctx) => hud({ glyph: ctx.glyph, emote: ctx.emote, camera: ctx.camera, pick: ctx.pick }) : undefined} />
               </Suspense>
             </CinematicBoundary>}
+        {sandbox && run && !presenting && (deckOpen
+          ? <SandboxDeckPanel deck={deck} run={run} replay={replay} onClose={() => setDeckRun(null)} />
+          : <button className="sandbox-launch" type="button" onClick={() => setDeckRun(run.id)}>Deck</button>)}
+        {sandbox && !presenting && deck.toast && <div className="sandbox-toast" role="alert">
+          {deck.toast} <button type="button" onClick={deck.dismiss}>Dismiss</button>
+        </div>}
       </div>
       {replay && !presenting && <div className="replay-edge" aria-hidden="true"><span>REPLAY · tick {tick} of {latestTick}</span></div>}
       {!operator && drawer && <aside className="drawer" aria-label="Technical details">

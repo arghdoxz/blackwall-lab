@@ -1,6 +1,6 @@
 # Phase 09 plan: Sandbox opposition (player-played cards)
 
-Status: **planned, not implemented.** The scaffold is `packages/core/test/player-opposition.test.ts`: `it.todo` acceptance items that currently do nothing. The next agent implements this plan.
+Status: **implemented**. The source map below describes the pre-implementation code. See `docs/verification.md` for the Phase 09 gate and observed results.
 
 ## Goal
 The user plays the opposition by hand, in sandbox style. Like placing waves in a tower-defense game, they pick a card from the existing deck and drop it on a zone or on a specific node of the running company. The selected defender (none, playbook, adaptive or model) reacts as usual, and the user watches what happens.
@@ -33,7 +33,7 @@ Decisions already made by the user:
 - Add `'player'` to `ACTOR_POLICIES`. A config may hold **at most one** player actor, with the fixed id `player`. Its budget is ignored and not validated against 0..200, and the config schema gains `sandbox: true` when a player actor is present.
 - A player actor does not choose. Each tick it takes the plays submitted for that tick, the way `model` takes `modelPlays`. Extend `advance()` with an optional `playerPlays: PlayerPlay[]` (in submission order) and pass it through to the opposition turn loop.
 - `PlayerPlay = { cardId, zoneId, targetId?: string }`, a strict zod schema with the same id patterns as `playSchema`. `targetId` must be an asset in `eligibleIn(def, world, zoneId)`.
-- Validation reuses `parsePlay` against `legalFor('player')`. A player actor gets all non-benign families, including those outside `DEFAULT_FAMILIES` if the deck allows it; decide this and document it.
+- Validation reuses `parsePlay` against `legalFor('player')`. The player can use every existing non-benign card with an eligible target, including cards outside `DEFAULT_FAMILIES`.
   - Skip the `unaffordable` check for the player. There is no budget, so the ledger records the cost for display only.
   - Keep the `duplicate_zone` rule off for the player.
   - Add sandbox caps instead of a budget: **at most 6 player plays per tick**, and refuse an identical `(cardId, targetId)` while that instance is still active. Refusals reuse `refuse()` with the reasons `player_cap`, `player_duplicate_active`, `illegal_play` and `bad_target`.
@@ -43,7 +43,7 @@ Decisions already made by the user:
 
 ### 2. Run, record, replay, branch
 - `run.ts` gains a player queue: `queuePlayerPlay(envelope, play)` and `cancelPlayerPlay(envelope, index)`. The envelope check matches `applyOperatorOperation`, and a stale state is refused. When ticking, the queue is drained into `advance()`.
-- The record gains `playerPlays: Array<{tick, cardId, zoneId, targetId|null, outcome: 'played'|refusedReason}>` and `sandbox: true`. Bump the record or opposition version in `versions.ts` so that new records are distinguishable. **Old records must replay unchanged.**
+- The record gains `playerPlays: Array<{tick, cardId, zoneId, targetId|null, outcome: 'played'|refusedReason}>`, `sandbox: true`, and `versions.oppositionVersion = 'sandbox-opposition/1'`. The legacy record and opposition paths keep their existing versions.
 - Replay feeds `playerPlays` back by tick and reports a desync if they diverge. Branch keeps the plays with tick ≤ atTick, and the user can then keep playing on the branch.
 - Labels: `run.sandbox` is true when there is a player actor. The UI and the after-action report show "Sandbox run: player-controlled opposition". Sandbox runs are excluded from `compare` rankings, the research bench (`bench create` refuses a sandbox config) and the Results comparisons, but stay saveable, exportable and replayable.
 

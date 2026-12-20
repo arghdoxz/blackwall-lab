@@ -2,6 +2,7 @@ import { HARNESS_VERSION } from './harness';
 import { LESSON_VERSION } from './lessons';
 import { ENGINE_VERSION, RECORD_SCHEMA, RULES_VERSION } from './types';
 import { SCORE_VERSION } from './score';
+export { PLAYER_OPPOSITION_VERSION } from './opposition/player';
 
 export const BENCH_VERSION = 'bench/1';
 export const REPORT_VERSION = 'report/1';

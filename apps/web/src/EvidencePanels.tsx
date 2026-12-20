@@ -85,7 +85,8 @@ export function AfterAction({ run, onEvent }: Props) {
     return [matching[0], matching.at(-1)].filter((event): event is TimelineEvent => !!event).map((event) => [event.seq, event] as const);
   })).values()].sort((a, b) => a.seq - b.seq);
   return <section className="panel wide after-action"><h2>After-action report</h2>
-    <p className="muted">{run.status === 'stopped' ? 'Frozen' : 'Completed'} at tick {run.tick} · {run.originLabel}{run.assisted && ' · Assisted'}</p>
+    {run.sandbox && <p className="tag obs">{run.view === 'observer' ? 'Sandbox run: player-controlled opposition' : 'Sandbox run'}</p>}
+    <p className="muted">{run.status === 'stopped' ? 'Frozen' : 'Completed'} at tick {run.tick} · {run.originLabel}{!run.sandbox && run.assisted && ' · Assisted'}</p>
     <dl className="asset-readings">
       <dt>Business outcome</dt><dd>{jobs.completed} completed / {jobs.scheduled} scheduled · {jobs.dropped} dropped · {jobs.blocked} blocked at least once</dd>
       <dt>Verification</dt><dd>{verification.passed} passed · {verification.failed} failed · {verification.unverified} pending</dd>

@@ -72,7 +72,7 @@ export interface JobInstance {
 export interface Evidence {
   id: string;
   tick: number;
-  kind: 'integrity_drop' | 'availability_drop' | 'session_activity' | 'inspect_report' | 'recovered' | 'maintenance_notice';
+  kind: 'integrity_drop' | 'availability_drop' | 'availability_decline' | 'session_activity' | 'inspect_report' | 'recovered' | 'maintenance_notice';
   assetId?: string;
   sessionId?: string;
   sessions?: string[];

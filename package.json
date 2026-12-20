@@ -21,6 +21,7 @@
     "blackwall": "tsx apps/cli/src/index.ts",
     "git:setup": "git config --local commit.template .gitmessage && git config --local core.hooksPath .githooks",
     "test:research": "tsx tools/phase07-browser.ts",
+    "test:sandbox": "tsx tools/phase09-browser.ts",
     "test:release": "tsx tools/phase08-release.ts",
     "build:server": "tsx tools/build-server.ts",
     "package:win": "tsx tools/package-win.ts",

@@ -24,4 +24,8 @@ Before you start: run `START-LAB.bat` (or the desktop app) on a machine that has
 
 Expected numbers for the compare (`npx blackwall compare --seed 42 --defenders none,playbook,adaptive`): none, playbook and adaptive complete 28, 25 and 68 jobs, with state hashes `107dfca867a2`, `f2bb96e9d72f` and `74bdd157e6e8`.
 
+## Optional sandbox segment (2 minutes)
+
+In **Setup**, enable **Sandbox: play the opposition yourself** with **Adaptive rules**. Start the run, choose **Begin incident**, then open **Deck** in Observer view. Select **Availability drop** and click the highlighted **File service** in 2D. Switch to 3D and click another highlighted building or choose a zone. Step forward and inspect the play and ensuing decisions in **Events**. Switch to **Defender view** to show the evidence and response. Save via **Saves**, reload, then rewind across the play tick to show that replay reproduces it.
+
 Avoid overclaiming: there is no live model benchmark here (only bounded smoke runs), paid providers have been tested only against fake contracts, and nothing in the lab demonstrates security of a real system.

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { RunView, Snapshot, TimelineEvent } from '../api';
 import type { GuardianEmote, GuardianGlyphState } from '../design/GuardianGlyph';
 import { beatsForTick } from './director';
@@ -18,6 +18,7 @@ interface Props {
   animate: boolean;
   theme: 'system' | 'dark' | 'light';
   onSelect: (id: string) => void;
+  targets?: ReadonlyMap<string, string> | undefined;
   fallback: ReactNode;
   /** Director starts on when no preference is stored (spectator view). */
   directorDefault?: boolean;
@@ -42,7 +43,7 @@ type Stage = ReturnType<typeof createStage>;
 type SceneLayoutAsset = SceneLayout['assets'][number];
 
 export default function CinematicView(props: Props) {
-  const { run, snapshot, before, selected, event, live, animate, theme, onSelect, fallback, directorDefault = false, fill = false, spectator = false, renderOverlay } = props;
+  const { run, snapshot, before, selected, event, live, animate, theme, onSelect, targets, fallback, directorDefault = false, fill = false, spectator = false, renderOverlay } = props;
   const [quality, setQuality] = useState<Quality>(() => {
     const saved = localStorage.getItem('blackwall-graphics');
     return presets.find(item => item === saved) ?? 'balanced';
@@ -87,8 +88,8 @@ export default function CinematicView(props: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const layout = useMemo(() => frameInput.current ? makeLayout(run, frameInput.current) : null, [run.id, run.view, run.org.orgHash, topology]);
   const fastRun = run.activity === 'run';
-  const frame = useMemo(() => layout && snapshot && !fastRun ? projectScene({ run, snapshot, before, layout, selected, event, live }) : null,
-    [run, snapshot, before, layout, selected, event, live, fastRun]);
+  const frame = useMemo(() => layout && snapshot && !fastRun ? projectScene({ run, snapshot, before, layout, selected, event, live, targets }) : null,
+    [run, snapshot, before, layout, selected, event, live, fastRun, targets]);
   const light = theme === 'light' || (theme === 'system' && systemLight);
   const reduced = motion === 'reduce' || (motion === 'system' && systemReduced);
 
@@ -288,12 +289,12 @@ export default function CinematicView(props: Props) {
     {director && directorView.manual && <button type="button" className="cinematic-resume" onClick={() => { setFollowing(false); stage.current?.resumeDirector(); }}>Resume director</button>}
     {settings}
   </>;
-  const pickAsset = (className?: string) => <select className={className} aria-label="Select 3D asset" value={selected ?? ''} onChange={change => {
+  const pickAsset = (className?: string) => <select className={className} aria-label="Select 3D asset" value={targets ? '' : selected ?? ''} onChange={change => {
     if (change.target.value) onSelect(change.target.value);
     else if (selected) onSelect(selected);
-  }}><option value="">{spectator ? 'Pick an asset' : 'Choose an asset'}</option>
+  }}><option value="">{targets ? 'Choose an eligible target' : spectator ? 'Pick an asset' : 'Choose an asset'}</option>
     {layout.districts.map(district => <optgroup key={district.id} label={district.label}>
-      {optionsByDistrict.get(district.id)?.map(asset => <option key={asset.id} value={asset.id}>{asset.label}</option>)}
+      {optionsByDistrict.get(district.id)?.filter(asset => !targets || targets.has(asset.id)).map(asset => <option key={asset.id} value={asset.id}>{asset.label}</option>)}
     </optgroup>)}
   </select>;
   const rawGuardian = frame ? deriveGuardianState({ state: frame.guardian.state, cause: frame.guardian.cause, frozen: frame.signals.frozen,

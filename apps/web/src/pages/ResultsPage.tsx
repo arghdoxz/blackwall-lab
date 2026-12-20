@@ -82,6 +82,7 @@ export function ResultsPage({ c }: { c: Console }) {
   const finished = run.status === 'complete' || run.status === 'stopped';
   return <div className="page-scroll"><div className="page wide-page results-page">
     <header className="page-head"><h1>Results</h1><p className="muted">{run.org.name} · seed {run.seed} · {run.originLabel}</p></header>
+    {run.sandbox && <p className="tag obs">{view === 'observer' ? 'Sandbox run: player-controlled opposition' : 'Sandbox run'}</p>}
     <section className="res-hero" aria-label="Outcome" data-stage={story?.stage ?? 'normal'}>
       <GuardianGlyph state={story ? glyphForStory(story) : 'monitoring'} size={96} />
       <div>
@@ -143,7 +144,7 @@ export function ResultsPage({ c }: { c: Console }) {
       {orgExpanded && <><OrgPanel run={run} snapshot={snapshot} before={before} /><ActivityFeed run={run} /></>}
     </details>
     {view === 'observer' && snapshot?.opposition && <OppositionPanel opposition={snapshot.opposition} />}
-    <Section id="h-cmp" title="Compare — latest completed run per defender">
+    {!run.sandbox && <Section id="h-cmp" title="Compare — latest completed run per defender">
       <table>
         <thead><tr><th>Defender</th><th>Source</th><th>Seed</th><th>Completed</th><th>Blocked</th><th>Dropped</th><th>Verified ✔/✖</th><th>Missed</th><th>First containment</th></tr></thead>
         <tbody>
@@ -158,6 +159,6 @@ export function ResultsPage({ c }: { c: Console }) {
           ))}
         </tbody>
       </table>
-    </Section>
+    </Section>}
   </div></div>;
 }

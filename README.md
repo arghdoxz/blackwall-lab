@@ -83,6 +83,16 @@ npx blackwall fixture                                   # isolation probe; exit 
 
 For the First Contact seed 42 compare, none, playbook and adaptive complete 28, 25 and 68 jobs (state hashes `107dfca867a2`, `f2bb96e9d72f`, `74bdd157e6e8`). In the adaptive run, containment fails at tick 11, adaptation is verified at tick 14 and restoration happens at tick 16.
 
+## Sandbox mode
+
+In **Setup**, enable **Sandbox: play the opposition yourself** and choose a defender. Start the run, select **Begin incident**, then open **Deck** in Observer view. Select a card and click a highlighted asset in the 2D map or 3D terrarium, or use a zone button. Cards resolve on the next tick. **Step** advances a paused run, and **Cancel** removes a queued play before it resolves.
+
+You can queue up to six plays per tick with no energy or budget. An active card cannot be stacked on the same target. Switch to Defender view to see the defender's evidence and decisions. Results use the usual score. Sandbox runs can be saved, replayed, exported and branched, and are outside ranked comparisons and the research bench.
+
+```powershell
+npm run blackwall -- run --sandbox --plays tools/fixtures/sandbox-plays.json --seed 42 --defender adaptive
+```
+
 ## Research bench
 
 `npx blackwall bench create --preset baseline-20` creates a crash-safe, resumable experiment of paired seed sweeps with budgets, held-out splits and byte-reproducible JSON, CSV and HTML reports. The web **Research** page does the same from the browser. Scores use `score/1`, a fictional simulation measure.
@@ -114,6 +124,7 @@ npm run test:cinematic   # Phase 06 3D gate
 npm run test:visual      # Phase 06B workspace gate
 npm run test:bench       # Phase 07 bench gate
 npm run test:research    # Phase 07 Research page gate
+npm run test:sandbox     # Phase 09 browser gate and screenshots
 ```
 
 A mock pass never counts as live inference. Evidence for each phase is in [docs/verification.md](docs/verification.md).

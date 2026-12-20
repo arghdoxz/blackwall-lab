@@ -121,12 +121,13 @@ export async function cmdScore(a: Args): Promise<number> {
   const record = JSON.parse(readFileSync(file, 'utf8')) as RunRecord;
   const r = await scoreRecord(record);
   console.log(`score/1 for ${file} (seed ${record.seed}, defender ${record.defender.kind}, source ${record.defender.source})`);
+  if (record.sandbox) console.log('Sandbox run: player-controlled opposition');
   console.log(table(['term', 'weight', 'effective', 'value', 'numerator / denominator', 'note'], r.terms.map((t) => [
     t.id, t.weight, t.applicable ? t.effectiveWeight.toFixed(1) : 'N/A', t.applicable && t.value !== null ? t.value.toFixed(3) : 'N/A',
     t.numerator === null ? '-' : `${round(t.numerator)} / ${t.denominator === null ? '-' : round(t.denominator)}`, t.note,
   ])));
   console.log(`\nscore: ${r.score === null ? 'N/A (no applicable term)' : r.score.toFixed(1)} / 100   (${r.censoredFailures} censored failure(s))`);
-  console.log(`comparison signature: ${r.signature.slice(0, 80)}`);
+  if (!record.sandbox) console.log(`comparison signature: ${r.signature.slice(0, 80)}`);
   const raw = r.raw;
   console.log(`raw: harm ${round(raw.harm)} (baseline ${round(raw.baselineHarm)}), compromised asset-ticks ${raw.metrics.compromisedAssetTicks} (baseline ${raw.baselineCompromisedAssetTicks}), false positives ${raw.falsePositiveActions}, disruption job-ticks ${raw.disruptionJobTicks}`);
   console.log(`     coverage ${raw.inferenceCoverage === null ? 'n/a' : raw.inferenceCoverage.toFixed(2)}, latency p50/p95 ${raw.latencyP50Ms ?? '-'}/${raw.latencyP95Ms ?? '-'} ms, requests ${raw.requests}, tokens ${raw.promptTokens}/${raw.completionTokens}, containment delay ${raw.containmentDelay ?? 'n/a'}`);
@@ -160,6 +161,7 @@ function describe(e: ExperimentRow, counts: Record<string, number>): string {
 }
 
 export async function cmdBench(a: Args): Promise<number> {
+  if (['sandbox', 'plays', 'with-computer'].some((flag) => a.flags.has(flag))) throw new UsageError('bench does not accept sandbox runs');
   const [action, id] = a.positional;
   if (!action) throw new UsageError('bench needs create, list, status, run or stop');
   const store = new Store(dataDir());

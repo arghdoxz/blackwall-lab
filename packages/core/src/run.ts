@@ -4,6 +4,7 @@ import { SCENARIO_ID } from './world';
 import type { OrgSource, OrgSpec } from './org/types';
 import type { RngStreamInfo } from './rng';
 import type { OppositionConfig, OppositionSummary } from './opposition/types';
+import { MAX_PLAYER_PLAYS, PLAYER_OPPOSITION_VERSION, playerPlaySchema, type PlayerPlay, type PlayerPlayRecord } from './opposition/player';
 import { checkHarnessDecision, HARNESS_VERSION, scopedProjection, type HarnessConfig, type OppositionDecider, type OppositionDecisionRecord, type RoleAudit } from './harness';
 import type { ClockSettings, OperatorEntry, OperatorHint, OperatorOperation } from './operations';
 
@@ -29,7 +30,7 @@ export interface RunRecord {
   runId: string;
   seed: number;
   scenarioId: string;
-  versions: { engineVersion: string; rulesVersion: string; promptVersion?: string; harnessVersion?: string };
+  versions: { engineVersion: string; rulesVersion: string; promptVersion?: string; harnessVersion?: string; oppositionVersion?: typeof PLAYER_OPPOSITION_VERSION };
   config: { episodeLength: number; actionBudget: number; incidentAtTick: number | null; org: OrgSource; opposition?: OppositionConfig; harness?: HarnessConfig; clock?: ClockSettings; outageUsed?: true };
   /** Hash of the canonical org spec the run was played on. */
   orgHash: string;
@@ -52,6 +53,8 @@ export interface RunRecord {
   opposition?: OppositionSummary;
   oppositionDecisions?: OppositionDecisionRecord[];
   operatorEntries?: OperatorEntry[];
+  sandbox?: true;
+  playerPlays?: PlayerPlayRecord[];
 }
 
 export interface RunLineage {
@@ -115,6 +118,9 @@ export class Run {
   private harness: HarnessConfig | undefined;
   private clock: ClockSettings | undefined;
   private operatorEntries: OperatorEntry[] = [];
+  private playerQueue = new Map<number, PlayerPlay>();
+  private nextPlayIndex = 0;
+  private playerPlays: PlayerPlayRecord[] = [];
   private operatorHint: OperatorHint | undefined;
   private deadline: number | undefined;
   private deadlineExpired = false;
@@ -188,6 +194,48 @@ export class Run {
   }
   restoreOutageMetadata(): void { this.outageUsed = true; }
   get assisted(): boolean { return this.operatorEntries.length > 0; }
+  get sandbox(): boolean { return this.engine.oppositionConfig?.sandbox === true; }
+  get settledPlayerPlays(): readonly PlayerPlayRecord[] { return this.playerPlays; }
+
+  private playEnvelope(): Envelope {
+    const { runId, tick, revision } = this.engine;
+    return { runId, tick, revision };
+  }
+
+  private playerQueueError(env: Envelope) {
+    if (!this.sandbox) return 'not_sandbox';
+    if (this.isComplete) return 'run_complete';
+    const current = this.playEnvelope();
+    if (env.runId !== current.runId || env.tick !== current.tick || env.revision !== current.revision) return 'stale_state';
+    if (this.busy) return 'run_busy';
+    if (!this.incidentStarted) return 'incident_not_started';
+  }
+
+  playerDeck() {
+    const deck = this.engine.playerDeck();
+    if (!deck) return null;
+    const envelope = this.playEnvelope();
+    return { ...deck, envelope, available: this.playerQueueError(envelope) === undefined,
+      queued: Array.from(this.playerQueue, ([index, play]) => ({ index, play: { ...play } })) };
+  }
+
+  queuePlayerPlay(env: Envelope, play: unknown): { accepted: true; index: number } | { accepted: false; reason: string } {
+    const reason = this.playerQueueError(env);
+    if (reason) return { accepted: false, reason };
+    const parsed = playerPlaySchema.safeParse(play);
+    if (!parsed.success) return { accepted: false, reason: 'illegal_play' };
+    if (this.playerQueue.size >= MAX_PLAYER_PLAYS) return { accepted: false, reason: 'queue_full' };
+    const index = this.nextPlayIndex++;
+    this.playerQueue.set(index, parsed.data);
+    return { accepted: true, index };
+  }
+
+  cancelPlayerPlay(env: Envelope, index: number): { accepted: true } | { accepted: false; reason: string } {
+    const reason = this.playerQueueError(env);
+    if (reason) return { accepted: false, reason };
+    return this.playerQueue.delete(index) ? { accepted: true } : { accepted: false, reason: 'play_not_found' };
+  }
+
   get pendingHint(): OperatorHint | undefined { return this.operatorHint; }
 
   /** Operator entries happen at a settled incident tick, after any defender attempts. */
@@ -293,7 +341,15 @@ export class Run {
       if (choices && (revision !== this.engine.revision || nextTick !== this.tick + 1)) {
         return { tick: this.tick, advanced: false, decisionRequested: false, outcome: 'cancelled', reason: 'stale_opposition_turn', complete: false, newEvents: this.engine.events.slice(from) };
       }
-      const adv = this.engine.advance(choices && new Map(choices.map(({ actorId, result }) => [actorId, result])));
+      const plays = this.playerQueue.size ? [...this.playerQueue.values()] : undefined;
+      const adv = this.engine.advance(choices && new Map(choices.map(({ actorId, result }) => [actorId, result])), plays);
+      if (adv.advanced && plays) {
+        this.playerQueue.clear();
+        for (const [index, outcome] of (adv.playerOutcomes ?? []).entries()) {
+          const { cardId, zoneId, targetId } = plays[index]!;
+          this.playerPlays.push({ tick: this.tick, cardId, zoneId, targetId: targetId ?? null, outcome });
+        }
+      }
       if (choices) this.oppositionDecisions.push(...choices);
       let outcome: StepOutcome = 'none';
       if (adv.decisionNeeded) {
@@ -340,6 +396,7 @@ export class Run {
   stop(): void {
     if (this.status === 'stopped') return;
     this.status = 'stopped';
+    this.playerQueue.clear();
     this.engine.freeze();
     this.inflight?.abort();
   }
@@ -399,7 +456,7 @@ export class Run {
     const pending: Promise<DecisionResult> = (async () => {
       if (unavailable && this.defenderKind !== 'hybrid') return { ok: false, error: { code: 'simulated_outage', message: 'Inference is disabled for this run' }, latencyMs: 0, attempts: 0 };
       if (model && this.deadlinePassed) return { ok: false, latencyMs: 0, attempts: 0 };
-      return decider.decide(projection, ac.signal, harness?.visibility === 'debug' ? this.spectatorView() : undefined, unavailable ? { inferenceUnavailable: true } : undefined);
+      return decider.decide(projection, ac.signal, harness?.visibility === 'debug' && !this.sandbox ? this.spectatorView() : undefined, unavailable ? { inferenceUnavailable: true } : undefined);
     })().catch(
       (e: unknown): DecisionResult => ({ ok: false, error: { code: 'decider_exception', message: String((e as Error)?.message ?? e) }, latencyMs: 0, attempts: 0 }),
     );
@@ -452,7 +509,7 @@ export class Run {
       runId: this.engine.runId,
       seed: this.engine.seed,
       scenarioId: oppCfg?.scenario ?? SCENARIO_ID,
-      versions: { ...this.engine.versions(), ...(this._decider?.promptVersion ? { promptVersion: this._decider.promptVersion } : {}), ...(this.harness || this.modelOpposition ? { harnessVersion: HARNESS_VERSION } : {}) },
+      versions: { ...this.engine.versions(), ...(this._decider?.promptVersion ? { promptVersion: this._decider.promptVersion } : {}), ...(this.harness || this.modelOpposition ? { harnessVersion: HARNESS_VERSION } : {}), ...(this.sandbox ? { oppositionVersion: PLAYER_OPPOSITION_VERSION } : {}) },
       config: { episodeLength: this.engine.episodeLength, actionBudget: this.engine.actionBudget, incidentAtTick: this.engine.incidentStartTick, org: this.engine.org.source, ...(oppCfg ? { opposition: oppCfg } : {}), ...(this.harness ? { harness: this.harness } : {}), ...(this.clock ? { clock: this.clock } : {}), ...(this.outageUsed ? { outageUsed: true } : {}) },
       orgHash: this.engine.orgHash,
       defender: { kind: this.defenderKind, origin: this._decider?.origin ?? 'none', source: this._decider?.source ?? 'none' },
@@ -468,6 +525,7 @@ export class Run {
       ...(oppSum ? { opposition: oppSum } : {}),
       ...(this.modelOpposition ? { oppositionDecisions: this.oppositionDecisions } : {}),
       ...(this.operatorEntries.length ? { operatorEntries: this.operatorEntries } : {}),
+      ...(this.sandbox ? { sandbox: true, playerPlays: [...this.playerPlays] } : {}),
     };
   }
 }

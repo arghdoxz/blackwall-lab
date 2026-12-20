@@ -16,7 +16,11 @@ export function useConsole() {
   const [view, setView] = useState<View>('defender');
   const [runId, setRunId] = useState<string | null>(null);
   const [loadedRun, setRun] = useState<RunView | null>(null);
-  const run = loadedRun?.view === view && loadedRun.id === runId ? loadedRun : null;
+  const [sandboxRun, setSandboxRun] = useState(false);
+  const run = useMemo(() => {
+    if (loadedRun?.view !== view || loadedRun.id !== runId) return null;
+    return sandboxRun && !loadedRun.sandbox ? { ...loadedRun, sandbox: true as const } : loadedRun;
+  }, [loadedRun, runId, sandboxRun, view]);
   const [err, setErr] = useState<string | null>(null);
   const [test, setTest] = useState<ProviderTestResult | null>(null);
   const [testing, setTesting] = useState(false);
@@ -43,7 +47,7 @@ export function useConsole() {
   const [harness, setHarness] = useState(defaultHarness);
   const [routes, setRoutes] = useState<ListedRoute[]>([]);
   const [lessons, setLessons] = useState<Lessons>({ active: null, snapshots: [] });
-  const advanced = ['specialists', 'multi-provider', 'hybrid'].includes(defender) || opposition.opponent === 'model';
+  const advanced = ['specialists', 'multi-provider', 'hybrid'].includes(defender) || (opposition.opponent === 'model' && (!opposition.player || opposition.withComputer === true));
   const modelSelected = defender === 'model' || advanced;
   const refreshRoutes = useCallback(async () => { setRoutes((await api.routes()).routes); }, []);
   const refreshLessons = useCallback(async () => { setLessons(await api.lessons()); }, []);
@@ -103,7 +107,7 @@ export function useConsole() {
     setStarting(true);
     try {
       const r = await api.createRun(s, defender, useMock && modelSelected, orgPick.choice, opposition, useHarness || advanced ? harness : undefined, { mode: clock, speed: 1 });
-      switchRun(r.id);
+      switchRun(r.id, r.sandbox);
       go('sim');
     } catch (e) { setErr(msg(e)); }
     finally { setStarting(false); }
@@ -113,7 +117,9 @@ export function useConsole() {
     try { setTest(await api.providerTest(useMock)); } catch (e) { setErr(msg(e)); }
     setTesting(false);
   };
-  const switchRun = (id: string) => {
+  const switchRun = (id: string, sandbox?: true) => {
+    if (sandbox) { setView('observer'); setFilter('all'); }
+    setSandboxRun(sandbox === true);
     setRunId(id); setSelected(null); setInspectTick(null); setReplayPlaying(false); setAssetId(null); setPage(0); setErr(null);
   };
 

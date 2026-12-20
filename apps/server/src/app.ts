@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
-import { clockSchema, clockSpeedSchema, operatorOperationSchema } from '@blackwall/core';
+import { clockSchema, clockSpeedSchema, operatorOperationSchema, playerPlaySchema } from '@blackwall/core';
 import { DEFENDERS, DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, exportTransitions, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, resolveOpposition, validateLesson, type OrgSpec } from '@blackwall/core';
 import { ConfigError, DEFAULT_PROVIDER_CONFIG, ProviderScheduler, assertLoopbackUrl, buildPrompt, createHarness, inspectConfig, loadConfig, providerRoute, providerTest, routeSchema, startMockProvider, syntheticProjection, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
@@ -86,6 +86,7 @@ const createRunBody = z.object({
   opposition: z.strictObject({
     scenario: z.enum(SCENARIO_IDS), difficulty: z.enum(DIFFICULTIES).optional(),
     opponent: z.enum(opponents).optional(), coordinated: z.boolean().optional(),
+    player: z.boolean().optional(), withComputer: z.boolean().optional(),
   }).optional(),
   seed: z.number().int().min(0).max(4294967295),
   defender: z.enum(DEFENDERS),
@@ -95,10 +96,11 @@ const createRunBody = z.object({
 }).strict();
 const testBody = z.object({ mockProvider: z.boolean().optional() }).strict();
 const emptyBody = z.object({}).strict();
-const operatorBody = z.strictObject({
-  envelope: z.strictObject({ runId: z.string().min(1).max(200), tick: z.number().int().nonnegative(), revision: z.number().int().nonnegative() }),
-  operation: operatorOperationSchema,
-});
+const envelope = z.strictObject({ runId: z.string().min(1).max(200), tick: z.number().int().nonnegative(), revision: z.number().int().nonnegative() });
+const operatorBody = z.strictObject({ envelope, operation: operatorOperationSchema });
+const playerBody = z.strictObject({ envelope, play: playerPlaySchema });
+const cancelPlayerBody = z.strictObject({ envelope });
+const playerIndex = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.number().int().nonnegative());
 const viewQuery = z.enum(['defender', 'observer']);
 const snapshotQuery = z.object({ tick: z.coerce.number().int().min(0).max(100000), view: viewQuery.optional() }).strict();
 
@@ -328,7 +330,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     if (path === '/api/runs' && method === 'POST') {
       const b = parse(createRunBody, body);
       const m = await manager.create(b.seed, b.defender as DefenderKind, !!b.mockProvider, orgFromChoice(b.org), b.opposition ? resolveOpposition(b.opposition) : undefined, b.harness, b.clock);
-      return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel(), orgHash: m.run.engine.orgHash });
+      return sendJson(res, 201, { id: m.id, seed: m.seed, defender: m.defender, source: m.source, originLabel: m.originLabel(), orgHash: m.run.engine.orgHash, ...(m.run.sandbox ? { sandbox: true } : {}) });
     }
     if (path === '/api/scenarios' && method === 'GET') {
       return sendJson(res, 200, { scenarios: SCENARIO_IDS.map((id) => ({ id })), difficulties: DIFFICULTIES, opponents });
@@ -343,7 +345,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     if (seg[0] === 'api' && seg[1] === 'saves' && seg[2] && seg[3] === 'load' && method === 'POST') {
       parse(emptyBody, body);
       const m = await manager.load(seg[2]);
-      return sendJson(res, 201, { id: m.id, tick: m.run.tick, status: m.run.status, defender: m.defender, source: m.source, originLabel: m.originLabel() });
+      return sendJson(res, 201, { id: m.id, tick: m.run.tick, status: m.run.status, defender: m.defender, source: m.source, originLabel: m.originLabel(), ...(m.run.sandbox ? { sandbox: true } : {}) });
     }
     if (path === '/api/import' && method === 'POST') {
       const { record, tick } = await validateImport(body);
@@ -401,6 +403,25 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       const m = manager.get(seg[2]);
       if (!m) throw new HttpError(404, 'run_not_found');
       const action = seg[3];
+      if (action === 'deck' && method === 'GET' && seg.length === 4) {
+        if (!m.run.sandbox) throw new HttpError(409, 'not_sandbox');
+        return sendJson(res, 200, m.run.playerDeck());
+      }
+      if (action === 'plays') {
+        if (method === 'POST' && seg.length === 4) {
+          const b = parse(playerBody, body);
+          const result = m.run.queuePlayerPlay(b.envelope, b.play);
+          if (!result.accepted) throw new HttpError(409, result.reason);
+          return sendJson(res, 200, result);
+        }
+        if (method === 'DELETE' && seg.length === 5) {
+          const b = parse(cancelPlayerBody, body);
+          const result = m.run.cancelPlayerPlay(b.envelope, parse(playerIndex, seg[4]));
+          if (!result.accepted) throw new HttpError(409, result.reason);
+          return sendJson(res, 200, result);
+        }
+        throw new HttpError(404, 'not_found');
+      }
       if (action === 'roles' && method === 'GET') {
         const query = parse(z.strictObject({ tick: z.coerce.number().int().min(0), view: viewQuery.default('defender') }), Object.fromEntries(url.searchParams));
         const record = m.record();
@@ -410,6 +431,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
           decisions: selected, transitions: exportTransitions({ ...record, decisions: selected }),
           ...(query.view === 'observer' ? { opposition: record.oppositionDecisions?.filter((decision) => decision.tick === query.tick) ?? [],
             effects: record.opposition?.plays.filter((play) => play.tick === query.tick) ?? [],
+            ...(record.sandbox ? { playerPlays: record.playerPlays?.filter((play) => play.tick === query.tick) } : {}),
             refusals: record.events.filter((event) => event.tick === query.tick && event.type === 'opposition_refused'),
           } : {}),
         });
@@ -455,7 +477,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       if (action === 'branch' && method === 'POST') {
         const b = parse(branchBody, body);
         const c = await manager.branch(m, b.atTick, b.defender as DefenderKind, !!b.mockProvider);
-        return sendJson(res, 201, { id: c.id, parentId: m.id, tick: c.run.tick, defender: c.defender, source: c.source, originLabel: c.originLabel(), runId: c.run.engine.runId });
+        return sendJson(res, 201, { id: c.id, parentId: m.id, tick: c.run.tick, defender: c.defender, source: c.source, originLabel: c.originLabel(), runId: c.run.engine.runId, ...(c.run.sandbox ? { sandbox: true } : {}) });
       }
       if (method === 'POST') {
         if (action === 'operator') {

@@ -1,12 +1,54 @@
 import { describe, expect, it } from 'vitest';
 import { Run, harnessSchema, resolveOpposition, replayRecord, scopedProjection, type Decision } from '@blackwall/core';
-import { ProviderScheduler, createHarness, providerRoute, routeSchema, startMockProvider, syntheticProjection } from '../src';
+import { ProviderScheduler, buildPrompt, createHarness, providerRoute, routeSchema, startMockProvider, syntheticProjection } from '../src';
 
 const wait: Decision = { action: 'wait', targetId: 'none', evidenceIds: [], expectedEffect: 'none', verifyByTick: 11 };
 const response = (value: unknown) => Response.json({ model: 'test-model', choices: [{ message: { content: `<think>PRIVATE_REASONING</think>${JSON.stringify(value)}` } }], usage: { prompt_tokens: 35, completion_tokens: 12 } });
 const localRoute = (id = 'basalt') => providerRoute(routeSchema.parse({ id, kind: 'compatible', baseUrl: 'http://127.0.0.1:12345/v1', model: 'test-model', retries: 0 }), { source: 'mock' });
 
 describe('role harness', () => {
+  it.each(['sensors', 'debug'] as const)('keeps the sandbox play sentinel out of %s defender projections and model requests', async (visibility) => {
+    const config = harnessSchema.parse({ visibility });
+    const requests: string[] = [];
+    const projections: string[] = [];
+    const legacyPrompts: string[] = [];
+    const { decider } = createHarness({
+      kind: 'specialists', config, providers: new Map([['basalt', localRoute()]]), scheduler: new ProviderScheduler(),
+      fetchImpl: async (_url, init) => { requests.push(String(init?.body)); return response(wait); },
+    });
+    const run = new Run({ seed: 42, opposition: resolveOpposition({ scenario: 'first-contact', player: true }), harness: config,
+      decider: { ...decider, decide: (p, signal, debug, options) => {
+        projections.push(JSON.stringify(p));
+        legacyPrompts.push(JSON.stringify(buildPrompt(p)));
+        expect(debug).toBeUndefined();
+        return decider.decide(p, signal, debug, options);
+      } },
+    });
+    run.beginIncident();
+    const play = { cardId: 'availability_drop', zoneId: 'zone:operations', targetId: 'file-svc' };
+    const sentinel = 'sandbox-hidden-target-sentinel';
+    const { envelope } = run.playerDeck()!;
+    expect(run.queuePlayerPlay(envelope, play).accepted).toBe(true);
+    expect(run.queuePlayerPlay(envelope, { ...play, targetId: sentinel }).accepted).toBe(true);
+    expect(JSON.stringify(run.playerDeck()!.queued)).toContain(sentinel);
+    const before = run.roleProjection();
+    projections.push(JSON.stringify(before));
+    legacyPrompts.push(JSON.stringify(buildPrompt(before)));
+    for (let i = 0; i < 5; i++) await run.step();
+
+    expect(run.record().playerPlays).toEqual([
+      { ...play, outcome: 'played', tick: 1 }, { ...play, targetId: sentinel, outcome: 'bad_target', tick: 1 },
+    ]);
+    expect(run.spectatorView().hidden.opposition?.plays).toContainEqual(expect.objectContaining({ ...play, actorId: 'player' }));
+    expect(run.roleProjection().evidence).toContainEqual(expect.objectContaining({ assetId: play.targetId, kind: 'availability_decline' }));
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    for (const payload of [...requests, ...projections, ...legacyPrompts]) {
+      expect(payload).not.toMatch(/\bplayer\b|actorId|playerPlays|queued/);
+      expect(payload).not.toContain(play.cardId);
+      expect(payload).not.toContain(sentinel);
+    }
+  });
+
   it('serializes role calls across runs and audits the exact messages delivered', async () => {
     const route = localRoute();
     const scheduler = new ProviderScheduler();

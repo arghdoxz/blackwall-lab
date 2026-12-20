@@ -6,6 +6,7 @@ import { orgHash as hashOrg } from './org/types';
 import type { OrgSource } from './org/types';
 import type { OppositionConfig } from './opposition/types';
 import { CARD_BY_ID } from './opposition/cards';
+import type { PlayerPlayRecord } from './opposition/player';
 import { replayRecord } from './replay';
 import { Run, type RunRecord } from './run';
 import type { Metrics } from './types';
@@ -82,6 +83,7 @@ export interface ScoreTerm {
 
 export interface ScoreReport {
   version: typeof SCORE_VERSION;
+  sandbox?: true;
   score: number | null;
   terms: ScoreTerm[];
   signature: string;
@@ -100,12 +102,14 @@ export interface BaselineSpec {
   incidentAtTick: number | null;
   episodeLength: number;
   actionBudget: number;
+  playerPlays?: Omit<PlayerPlayRecord, 'outcome'>[];
 }
 
 export function specFromRecord(record: RunRecord): BaselineSpec {
   return {
     seed: record.seed, org: record.config.org, orgHash: record.orgHash, opposition: record.config.opposition,
     incidentAtTick: record.config.incidentAtTick, episodeLength: record.config.episodeLength, actionBudget: record.config.actionBudget,
+    ...(record.sandbox ? { playerPlays: record.playerPlays?.map(({ outcome: _outcome, ...play }) => play) ?? [] } : {}),
   };
 }
 
@@ -121,6 +125,7 @@ export function baselineKey(input: RunRecord | BaselineSpec): string {
   return canonicalJson({
     seed: spec.seed, orgHash: specOrgHash(spec), opposition: spec.opposition ?? null,
     incidentAtTick: spec.incidentAtTick, episodeLength: spec.episodeLength, actionBudget: spec.actionBudget,
+    ...(spec.playerPlays ? { playerPlays: spec.playerPlays } : {}),
   });
 }
 
@@ -229,7 +234,23 @@ export async function runBaseline(input: RunRecord | BaselineSpec): Promise<Base
     seed: spec.seed, org, decider: null, incidentAt: spec.incidentAtTick, episodeLength: spec.episodeLength, actionBudget: spec.actionBudget,
     defenderKind: 'none', opposition: spec.opposition,
   });
-  await run.runToEnd();
+  if (spec.playerPlays?.length) {
+    const plays = spec.playerPlays;
+    let index = 0;
+    run.beginScheduledIncident();
+    while (!run.isComplete) {
+      while (plays[index]?.tick === run.tick + 1) {
+        const { cardId, zoneId, targetId } = plays[index++]!;
+        const deck = run.playerDeck();
+        const result = deck && run.queuePlayerPlay(deck.envelope, { cardId, zoneId, ...(targetId !== null ? { targetId } : {}) });
+        if (!result?.accepted) throw new Error(`invalid baseline player play at tick ${run.tick + 1}`);
+      }
+      await run.step();
+    }
+    if (index !== plays.length) throw new Error('unconsumed baseline player plays');
+  } else {
+    await run.runToEnd();
+  }
   const facts = await collectFacts(run.record());
   return { key: baselineKey(spec), harm: facts.harm, compromisedAssetTicks: facts.compromisedAssetTicks, failures: facts.failures, firstHarmTick: facts.firstHarmTick };
 }
@@ -292,10 +313,11 @@ export function scoreFacts(facts: RunFacts, baseline: BaselineFacts): ScoreRepor
 
 export async function scoreRecord(record: RunRecord, opts: { baseline?: BaselineFacts; cache?: BaselineCache } = {}): Promise<ScoreReport> {
   const baseline = opts.baseline ?? (await cachedBaseline(record, opts.cache ?? new Map()));
-  return scoreFacts(await collectFacts(record), baseline);
+  return { ...scoreFacts(await collectFacts(record), baseline), ...(record.sandbox ? { sandbox: true } : {}) };
 }
 
 export function comparable(a: ScoreReport, b: ScoreReport): { ok: boolean; reason?: string } {
+  if (a.sandbox || b.sandbox) return { ok: false, reason: 'sandbox runs are outside ranked comparisons' };
   if (a.version !== b.version) return { ok: false, reason: `score versions differ: ${a.version} vs ${b.version}` };
   if (a.signature !== b.signature) return { ok: false, reason: 'denominator signatures differ (different applicable terms or baseline); scores are not comparable' };
   return { ok: true };

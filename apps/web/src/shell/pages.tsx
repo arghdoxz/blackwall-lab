@@ -24,7 +24,7 @@ export { ResearchPage } from '../pages/ResearchPage';
 
 export function SavesPage({ c }: { c: Console }) {
   return <Page title="Saves" lead="Save, load, branch from a recorded tick, export and import run records." wide>
-    <SavesPanel run={c.run} runId={c.runId} busy={c.busy} selectedTick={c.inspectTick} useMock={c.useMock} onSwitch={(id) => { c.switchRun(id); go('sim'); }} />
+    <SavesPanel run={c.run} runId={c.runId} busy={c.busy} selectedTick={c.inspectTick} useMock={c.useMock} onSwitch={(id, sandbox) => { c.switchRun(id, sandbox); go('sim'); }} />
   </Page>;
 }
 

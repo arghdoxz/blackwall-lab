@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
+import { MAX_PLAYER_PLAYS, playerPlaySchema, type PlayerPlay } from '@blackwall/core';
 import { DIFFICULTIES, MEMORY_MODES, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, VISIBILITIES, exportTransitions, extractTrace, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, replayRecord, resolveOpposition, traceSchema, validateLesson, type OrgSpec, type OrgTemplate, type RunRecord, type ScenarioSelection } from '@blackwall/core';
 import { ConfigError, buildPrompt, providerRoute, providerTest, routeSchema, syntheticProjection, type ProviderRoute } from '@blackwall/providers';
 import { DEFENDERS, needsModel, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
@@ -12,6 +14,7 @@ import { UsageError, flagInt, flagStr, parseArgs, percentile, table, type Args }
 const HELP = `blackwall - offline defensive research simulation (fictional numerical game)
 
   blackwall run --seed 42 --defender ${DEFENDERS.join('|')} [--incident-at 5] [--out runs/x.json] [--provider-url URL] [--mock-provider]
+                [--sandbox [--plays file.json] [--with-computer]]
                 [--org first-contact|generated --org-seed N --size 12..1000 --template finance|healthcare-admin|manufacturing|software]
   blackwall replay <record.json> [--until-tick N]        (accepts blackwall.run/1 and /2 records)
   blackwall org --seed N --size 12..1000 --template T [--json]   print the generated organization summary and its orgHash
@@ -49,17 +52,53 @@ function oppositionFromArgs(a: Args, fallback?: ScenarioSelection['scenario']) {
   const opponent = selectionFlag(a, 'opponent', ['scripted', 'random', 'adaptive', 'model'] as const);
   const traceFile = flagStr(a, 'trace');
   const coordinated = a.flags.has('coordinated');
+  const player = a.flags.has('sandbox');
+  const withComputer = a.flags.has('with-computer');
+  if (player && a.flags.get('sandbox') !== true) throw new UsageError('--sandbox does not take a value');
+  if (withComputer && (!player || a.flags.get('with-computer') !== true)) throw new UsageError('--with-computer is a switch for sandbox runs');
+  if (player && !withComputer && (opponent || coordinated || traceFile !== undefined)) throw new UsageError('--opponent, --coordinated and --trace require --with-computer in sandbox runs');
   if (coordinated && a.flags.get('coordinated') !== true) throw new UsageError('--coordinated does not take a value');
   if (traceFile !== undefined && opponent) throw new UsageError('--trace selects fixed-trace opposition and cannot be combined with --opponent');
-  if (!scenario && !difficulty && !opponent && traceFile === undefined && !coordinated) return undefined;
+  if (!scenario && !difficulty && !opponent && traceFile === undefined && !coordinated && !player) return undefined;
   try {
     return resolveOpposition({
-      scenario: scenario ?? 'first-contact', difficulty, opponent, coordinated,
+      scenario: scenario ?? 'first-contact', difficulty, opponent, coordinated, player, withComputer,
       trace: traceFile === undefined ? undefined : traceSchema.parse(JSON.parse(readFileSync(traceFile, 'utf8'))),
     });
   } catch (error) {
     throw new UsageError(`invalid opposition configuration: ${(error as Error).message}`);
   }
+}
+
+const DEFAULT_EPISODE_LENGTH = 40;
+
+function playerSchedule(a: Args, incidentAt: number): ReadonlyMap<number, PlayerPlay[]> {
+  const schedule = new Map<number, PlayerPlay[]>();
+  if (!a.flags.has('plays')) return schedule;
+  if (!a.flags.has('sandbox')) throw new UsageError('--plays requires --sandbox');
+  const file = flagStr(a, 'plays');
+  if (!file) throw new UsageError('--plays needs a JSON file');
+  const schema = z.array(playerPlaySchema.extend({ tick: z.number().int().min(1).max(DEFAULT_EPISODE_LENGTH) })).max(DEFAULT_EPISODE_LENGTH * MAX_PLAYER_PLAYS);
+  let entries: z.infer<typeof schema>;
+  try {
+    entries = schema.parse(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    throw new UsageError('invalid sandbox plays file: expected a JSON array of tick, cardId, zoneId and optional targetId');
+  }
+  let lastTick = incidentAt;
+  for (const { tick, ...play } of entries) {
+    if (tick <= incidentAt || tick < lastTick) throw new UsageError('sandbox plays must be in tick order and occur after Begin incident');
+    const plays = schedule.get(tick) ?? [];
+    if (plays.length >= MAX_PLAYER_PLAYS) throw new UsageError(`tick ${tick}: at most ${MAX_PLAYER_PLAYS} sandbox plays`);
+    plays.push(play);
+    schedule.set(tick, plays);
+    lastTick = tick;
+  }
+  return schedule;
+}
+
+function rejectSandbox(a: Args, command: string): void {
+  if (['sandbox', 'plays', 'with-computer'].some((flag) => a.flags.has(flag))) throw new UsageError(`${command} does not accept sandbox runs`);
 }
 
 function routesFromArgs(a: Args, preview = false): Map<string, ProviderRoute> {
@@ -198,6 +237,7 @@ async function cmdRun(a: Args): Promise<number> {
   const kind = (flagStr(a, 'defender') ?? 'adaptive') as DefenderKind;
   if (!DEFENDERS.includes(kind)) throw new UsageError(`--defender must be one of ${DEFENDERS.join('|')}`);
   const incidentAt = flagInt(a, 'incident-at', 5);
+  const playerPlays = playerSchedule(a, incidentAt);
   const mock = a.flags.has('mock-provider');
   const url = flagStr(a, 'provider-url');
   const org = orgFromArgs(a);
@@ -209,9 +249,10 @@ async function cmdRun(a: Args): Promise<number> {
   try {
     const src = setup ? (setup.source === 'mock' ? 'MOCK provider (not live inference)' : 'live provider') : 'rules';
     console.log(`Blackwall run | seed ${seed} | defender ${kind} | org ${orgLabel(org)} (${orgHash(org).slice(0, 12)}) | incident at tick ${incidentAt} | evidence source: ${src}`);
-    const out = await runOne(seed, kind, { incidentAt, org, opposition, harness, providers, ...lessonFor(harness?.snapshot), ...(setup ? { setup } : {}) });
+    if (a.flags.has('sandbox')) console.log('Sandbox run: player-controlled opposition');
+    const out = await runOne(seed, kind, { incidentAt, org, opposition, harness, providers, playerPlays, ...lessonFor(harness?.snapshot), ...(setup ? { setup } : {}) });
     console.log('\n' + timeline(out.record) + '\n\n' + summary(out));
-    const file = saveRecord(out.record, flagStr(a, 'out') ?? join(resolveRunsDir(), `run-seed${seed}-${kind}${setup?.source === 'mock' ? '-mock' : ''}.json`));
+    const file = saveRecord(out.record, flagStr(a, 'out') ?? join(resolveRunsDir(), `run-seed${seed}-${kind}${out.record.sandbox ? '-sandbox' : ''}${setup?.source === 'mock' ? '-mock' : ''}.json`));
     console.log(`record saved: ${file}`);
     return 0;
   } finally {
@@ -250,6 +291,7 @@ async function cmdProviderTest(a: Args): Promise<number> {
 }
 
 async function cmdCompare(a: Args): Promise<number> {
+  rejectSandbox(a, 'compare');
   const seed = flagInt(a, 'seed', 42);
   const incidentAt = flagInt(a, 'incident-at', 5);
   const kinds = (flagStr(a, 'defenders') ?? 'none,playbook,adaptive,model').split(',').map((s) => s.trim()) as DefenderKind[];
@@ -302,6 +344,7 @@ async function cmdCompare(a: Args): Promise<number> {
 }
 
 async function cmdEpisodes(a: Args): Promise<number> {
+  rejectSandbox(a, 'episodes');
   const firstSeed = flagInt(a, 'seed', 41);
   const count = flagInt(a, 'count', 5);
   if (count < 1 || count > 1000) throw new UsageError('--count must be 1..1000');
@@ -384,11 +427,11 @@ async function main(): Promise<number> {
         else console.log(JSON.stringify({ transitions }, null, 2));
         return 0;
       }
-      const tick = flagInt(a, 'tick', record.decisions.at(-1)?.tick ?? record.oppositionDecisions?.at(-1)?.tick ?? 0);
+      const tick = flagInt(a, 'tick', record.decisions.at(-1)?.tick ?? record.oppositionDecisions?.at(-1)?.tick ?? record.playerPlays?.at(-1)?.tick ?? 0);
       const observer = selectionFlag(a, 'view', ['observer', 'defender'] as const) === 'observer';
       const decisions = record.config.harness?.visibility === 'debug' && !observer ? [] : record.decisions.filter((decision) => decision.tick === tick);
       console.log(JSON.stringify({ tick, decisions, transitions: exportTransitions({ ...record, decisions }),
-        ...(observer ? { opposition: record.oppositionDecisions?.filter((decision) => decision.tick === tick), effects: record.opposition?.plays.filter((play) => play.tick === tick) } : {}),
+        ...(observer ? { opposition: record.oppositionDecisions?.filter((decision) => decision.tick === tick), effects: record.opposition?.plays.filter((play) => play.tick === tick), playerPlays: record.playerPlays?.filter((play) => play.tick === tick) } : {}),
       }, null, 2));
       return 0;
     }

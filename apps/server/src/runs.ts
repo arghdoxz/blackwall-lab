@@ -378,6 +378,7 @@ export class ManagedRun {
       engineRunId: rec.runId,
       ...(rec.config.harness ? { harness: rec.config.harness } : {}),
       ...(view === 'observer' ? { binding: JSON.parse(JSON.stringify(this.org.binding)) as unknown, spectator: this.run.spectatorView(), opposition: rec.opposition ?? null } : { projection: this.run.projection() }),
+      ...(view === 'observer' && rec.sandbox ? { sandbox: true, playerPlays: rec.playerPlays } : {}),
       error: this.error, savedAs: this.savedAs,
       ...(view === 'observer' ? { finalStateHash: rec.finalStateHash } : {}),
     };
@@ -518,7 +519,7 @@ export class RunManager {
       m.completedAt = Date.now();
       m.save(this.opts.runsDir);
       const { clock, outageUsed, harness } = m.record().config;
-      if (!m.parentId && !m.loadedFrom && !m.run.assisted && clock?.mode !== 'real-time' && !outageUsed && harness?.visibility !== 'debug' && harness?.memory !== 'learning') this.latest.set(m.defender, m);
+      if (!m.parentId && !m.loadedFrom && !m.run.assisted && !m.run.sandbox && clock?.mode !== 'real-time' && !outageUsed && harness?.visibility !== 'debug' && harness?.memory !== 'learning') this.latest.set(m.defender, m);
     }
   }
 

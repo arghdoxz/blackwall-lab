@@ -1,4 +1,4 @@
-# Blackwall Lab runbook (Phase 08)
+# Blackwall Lab runbook (Phase 09)
 
 Offline numerical defence game. Nothing here touches a real system. Models only return one JSON decision, which is validated against enums. Scores are a fictional simulation measure, never a real-world security guarantee. Problems? See [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -95,6 +95,15 @@ npx blackwall compare --seed 41 --scenario adaptive-duel --trace runs/duel-trace
 
 Omit opposition options for the legacy First Contact run. Choose scenario presets with `--scenario` and override them using `--difficulty easy|normal|hard|progressive`, `--opponent scripted|random|adaptive|model`, or `--coordinated` to require a shared budget. Use `run` or `compare` for a model opponent. Add `--json` to `episodes` for machine-readable outcomes. Reuse the same scenario, seed, organization, difficulty, coordination, and incident tick to compare defenders against an extracted trace. Interactive matches can diverge as actors receive feedback.
 
+## Play a sandbox run
+
+1. In **Setup**, turn on **Sandbox: play the opposition yourself** and pick a defender. Turn on **Keep computer opponents** to play alongside the scenario's computer actors. Ambient scenario events still run either way.
+2. Start, then select **Begin incident**. In **Observer view**, open **Deck** and choose a card. Click a highlighted node or building to target it directly, or use a zone button to let the engine choose an eligible node. The 3D asset picker also supports keyboard targeting.
+3. Queue up to six plays for the next tick. Use **Cancel** on a queued play or **Step** to apply the queue while paused. During playback, a stale or busy request can be retried at the next settled tick. The Deck is available at the live incident tick. Use **Defender view** to inspect the effects and responses without the play history.
+4. Save or export after the plays settle. A branch starts with the applied and refused plays through its fork tick and an empty queue. Run **Replay** to inspect historical ticks. The Results score uses the same submitted trace for its no-defender baseline. Sandbox runs are excluded from compare and research rankings.
+
+For headless playback, use `npm run blackwall -- run --sandbox --plays tools/fixtures/sandbox-plays.json --seed 42 --defender adaptive`. The file is a JSON array with `tick`, `cardId`, `zoneId` and optional `targetId` per item. Ticks are the resolution ticks, in ascending order, strictly after `--incident-at` (default 5). Use `--with-computer` to keep computer opponents and `--out` to choose a record path. Use `npm run blackwall -- replay <record.json>` to verify a completed record.
+
 ## Defender harness and lesson experiments
 
 ```powershell
@@ -143,6 +152,7 @@ Run records are saved under `runs/`, which git ignores.
 - `npm run build:server`: bundles the server for the desktop app into `dist-app/`.
 - `npm run package:win` and `npm run test:release`: see "Desktop release" above.
 - `npm.cmd run test:bench` and `npm.cmd run test:research`: the Phase 07 bench gates (see the Research bench section).
+- `npm.cmd run test:sandbox`: opens the built web UI in Chrome or Edge, plays cards in 2D and 3D, checks the Defender boundary, and verifies save, reload and replay. Screenshots at 1366×768 go to `exports/phase09/`.
 - `npm.cmd run test:e2e`: runs the Phase 05 gate against the production build in installed Chrome or Edge. Build first. Set `BLACKWALL_TEST_BROWSER` to an executable path if the browser is installed somewhere other than the standard Windows locations. Screenshots and the test download go to `exports/phase05-browser/`.
 - `npm.cmd run test:cinematic`: runs the Phase 06 browser gate and captures screenshots and render metrics in `exports/phase06-browser/`. For an explicitly software-rendered run set `$env:BLACKWALL_TEST_SOFTWARE='1'` in PowerShell. Add `$env:BLACKWALL_RECORD_DEMO='1'` with FFmpeg on PATH to record the browser replay.
 - `npm.cmd run test:visual`: runs the Phase 06B workspace gate (`tools/phase06b-browser.ts`) with mock and rules only. It checks:
