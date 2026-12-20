@@ -3,7 +3,7 @@ import { api } from '../api';
 import { Icon, type IconName } from '../design/icons';
 import { DECISION_TYPES } from '../shared';
 import type { Console } from '../useConsole';
-import { ProvidersPage, ResultsPage, SavesPage, SettingsPage, SetupPage } from './pages';
+import { ProvidersPage, ResearchPage, ResultsPage, SavesPage, SettingsPage, SetupPage } from './pages';
 import { runProvenance } from './provenance';
 import { SimulationPage } from './SimulationPage';
 import { useRoute, type Route } from './route';
@@ -13,6 +13,7 @@ const NAV: { route: Route; label: string; icon: IconName }[] = [
   { route: 'sim', label: 'Simulation', icon: 'simulation' },
   { route: 'setup', label: 'Setup', icon: 'setup' },
   { route: 'results', label: 'Results', icon: 'results' },
+  { route: 'research', label: 'Research', icon: 'research' },
   { route: 'saves', label: 'Saves', icon: 'saves' },
   { route: 'providers', label: 'Providers', icon: 'providers' },
   { route: 'settings', label: 'Settings', icon: 'settings' },
@@ -87,6 +88,7 @@ export function AppShell({ c }: { c: Console }) {
       <SimulationPage c={c} active={route === 'sim'} />
       <div hidden={route !== 'setup'} className="page-keep"><SetupPage c={c} /></div>
       {route === 'results' && <ResultsPage c={c} />}
+      {route === 'research' && <ResearchPage />}
       {route === 'saves' && <SavesPage c={c} />}
       {route === 'providers' && <ProvidersPage c={c} />}
       {route === 'settings' && <SettingsPage c={c} />}

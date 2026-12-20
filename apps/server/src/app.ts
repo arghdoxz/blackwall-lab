@@ -8,6 +8,7 @@ import { DEFENDERS, DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, OR
 import { ConfigError, ProviderScheduler, buildPrompt, createHarness, loadConfig, providerRoute, providerTest, routeSchema, startMockProvider, syntheticProjection, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
 import { ImportError, validateImport } from './importer';
+import { BenchHttpError, BenchService, createExperimentBody, startExperimentBody } from './bench/service';
 import { Mutex } from './mutex';
 import { RunError, RunManager, type DefenderKind } from './runs';
 import { SESSION_HEADER, checkRequest } from './security';
@@ -127,6 +128,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const dataDir = opts.dataDir ?? process.env.BLACKWALL_DATA_DIR ?? fileURLToPath(new URL('../../../data', import.meta.url));
   const store = new Store(dataDir);
   const manager = new RunManager({ runsDir, lock, store, providerFor, scheduler, providers });
+  const benchService = new BenchService(store, scheduler);
 
   async function readJson(req: IncomingMessage, maxBody: number): Promise<unknown> {
     if (req.method === 'GET' || req.method === 'HEAD') return undefined;
@@ -294,6 +296,37 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       if (r.status === 'blocked') return sendJson(res, 409, { error: 'isolation_unavailable', reason: r.reason ?? 'isolation unavailable' });
       return sendJson(res, 200, r);
     }
+    if (seg[0] === 'api' && seg[1] === 'bench') {
+      if (seg[2] === 'presets' && !seg[3] && method === 'GET') return sendJson(res, 200, benchService.presets());
+      if (seg[2] === 'experiments' && !seg[3]) {
+        if (method === 'GET') return sendJson(res, 200, { experiments: benchService.list() });
+        if (method === 'POST') return sendJson(res, 201, benchService.create(parse(createExperimentBody, body)));
+      }
+      if (seg[2] === 'experiments' && seg[3] && /^[a-z0-9][a-z0-9-]{2,39}$/.test(seg[3])) {
+        const id = seg[3];
+        const action = seg[4];
+        if (!action && method === 'GET') return sendJson(res, 200, benchService.detail(id));
+        if (action === 'start' && method === 'POST') return sendJson(res, 202, await benchService.start(id, parse(startExperimentBody, body)));
+        if (action === 'stop' && method === 'POST') { parse(emptyBody, body); return sendJson(res, 202, benchService.stop(id)); }
+        if (method === 'GET' && action === 'report.json') {
+          const text = JSON.stringify(benchService.report(id), null, 2);
+          res.writeHead(200, { ...baseHeaders, 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'content-disposition': `inline; filename="report-${id}.json"` });
+          return void res.end(text);
+        }
+        if (method === 'GET' && action === 'report.csv') {
+          const text = benchService.csv(id);
+          res.writeHead(200, { ...baseHeaders, 'content-type': 'text/csv; charset=utf-8', 'content-length': Buffer.byteLength(text), 'content-disposition': `attachment; filename="results-${id}.csv"` });
+          return void res.end(text);
+        }
+        if (method === 'GET' && action === 'report.html') {
+          const text = benchService.html(id);
+          res.writeHead(200, { ...baseHeaders, 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(text), 'content-disposition': `attachment; filename="summary-${id}.html"`,
+            'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox" });
+          return void res.end(text);
+        }
+      }
+      throw new HttpError(404, 'not_found');
+    }
     if (path === '/api/compare' && method === 'GET') return sendJson(res, 200, { rows: manager.compare() });
 
     if (seg[0] === 'api' && seg[1] === 'runs' && seg[2]) {
@@ -312,6 +345,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
             refusals: record.events.filter((event) => event.tick === query.tick && event.type === 'opposition_refused'),
           } : {}),
         });
+      }
+      if (action === 'score' && method === 'GET') {
+        // Scoring labels live outside the defender projection: observer view of a completed run only.
+        const q = parse(z.strictObject({ view: z.string().optional() }), Object.fromEntries(url.searchParams));
+        if (q.view !== 'observer') throw new HttpError(403, 'observer_only', 'the score is available in the observer view only');
+        if (m.busy) throw new HttpError(409, 'run_busy', `run is busy (${m.activity})`);
+        if (m.run.status !== 'complete') throw new HttpError(409, 'run_not_complete', 'the score is available once the run is complete');
+        return sendJson(res, 200, await benchService.score(m.record()));
       }
       if (action === 'transitions' && method === 'GET') {
         if (m.busy) throw new HttpError(409, 'run_busy');
@@ -414,6 +455,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       } catch (e) {
         if (res.headersSent) return void res.end();
         if (e instanceof HttpError) return sendJson(res, e.status, { error: e.code, message: e.message });
+        if (e instanceof BenchHttpError) return sendJson(res, e.status, { error: e.code, message: e.message });
         if (e instanceof RunError) return sendJson(res, e.status, { error: e.code, message: e.message });
         if (e instanceof ImportError) return sendJson(res, 400, { error: e.code, message: e.message });
         sendJson(res, 500, { error: 'internal_error' });
@@ -439,6 +481,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     server, port, url: `http://127.0.0.1:${port}/`, token,
     close: async () => {
       manager.stopAll();
+      await benchService.shutdown();
       await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
       await mock?.close();
       store.close();

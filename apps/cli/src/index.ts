@@ -5,6 +5,7 @@ import { ConfigError, buildPrompt, providerRoute, providerTest, routeSchema, syn
 import { DEFENDERS, REPO_ROOT, needsModel, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
 import { Store } from '../../server/src/store';
 import { runFixtureValidation } from '../../server/src/fixture/fixture.js';
+import { BENCH_HELP, cmdBench, cmdScore, cmdVersions } from './bench';
 import { UsageError, flagInt, flagStr, parseArgs, percentile, table, type Args } from './util';
 
 const HELP = `blackwall - offline defensive research simulation (fictional numerical game)
@@ -23,6 +24,8 @@ const HELP = `blackwall - offline defensive research simulation (fictional numer
   blackwall provider-preview --routes-file PATH
   blackwall lessons [list|propose RECORD|validate LESSON_JSON|promote SNAPSHOT_ID]
 
+
+${BENCH_HELP}
   run, compare and episodes accept --scenario ID --difficulty easy|normal|hard|progressive
   --opponent scripted|random|adaptive|model --coordinated --trace trace.json
   run and compare support --visibility current|sensors|investigation|debug --memory cold|frozen|learning|ablation --snapshot ID
@@ -356,6 +359,9 @@ async function main(): Promise<number> {
     case 'org': return cmdOrg(a);
     case 'fixture': return cmdFixture();
     case 'lessons': return cmdLessons(a);
+    case 'versions': return cmdVersions();
+    case 'score': return cmdScore(a);
+    case 'bench': return cmdBench(a);
     case 'provider-preview': {
       const routes = routesFromArgs(a, true);
       if (routes.size === 0) throw new UsageError('provider-preview requires --routes-file');

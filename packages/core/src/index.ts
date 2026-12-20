@@ -14,3 +14,6 @@ export * from './opposition';
 export * from './harness';
 export * from './lessons';
 export * from './operations';
+export * from './score';
+export * from './versions';
+export * from './charts';

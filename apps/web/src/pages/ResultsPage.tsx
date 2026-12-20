@@ -1,5 +1,6 @@
 import './pages.css';
-import { useMemo, type ReactNode } from 'react';
+import './research.css';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { OrgPanel, ActivityFeed } from '../Org';
 import { OppositionPanel } from '../Opposition';
 import { AfterAction, eventAsset } from '../EvidencePanels';
@@ -11,7 +12,8 @@ import { RIBBON_LABELS } from '../spectator/Overlays';
 import { useStory } from '../spectator/useStory';
 import { eventProvenance } from '../shell/provenance';
 import { go } from '../shell/route';
-import type { RunView, TimelineEvent } from '../api';
+import { benchApi, type RunView, type ScoreView, type TimelineEvent } from '../api';
+import { msg } from '../shared';
 import type { Console } from '../useConsole';
 
 const OUTCOME_TYPES = new Set(['decision_accepted', 'decision_rejected', 'missed_decision', 'verification_passed', 'verification_failed', 'restore_completed', 'restore_failed']);
@@ -42,6 +44,34 @@ function Section({ id, title, children }: { id: string; title: string; children:
   return <section aria-labelledby={id} className="res-sec"><h2 id={id}>{title}</h2>{children}</section>;
 }
 
+const TERM_LABEL: Record<string, string> = { jobs: 'Jobs completed', harm: 'Harm avoided', protected: 'Assets protected', recovery: 'Recovery', adaptation: 'Adaptation' };
+
+/** Score card (score/1). Scoring labels stay outside the defender projection, so it is fetched and shown in the observer view only. */
+function ScoreCard({ run, view }: { run: RunView; view: 'defender' | 'observer' }) {
+  const [score, setScore] = useState<ScoreView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const complete = run.status === 'complete';
+  useEffect(() => {
+    setScore(null); setError(null);
+    if (view !== 'observer' || !complete) return;
+    let live = true;
+    benchApi.score(run.id).then((s) => { if (live) setScore(s); }, (e: unknown) => { if (live) setError(msg(e)); });
+    return () => { live = false; };
+  }, [run.id, view, complete]);
+  if (!complete) return <p className="muted small">The score is available once the run is complete.</p>;
+  if (view !== 'observer') return <p className="muted small" data-testid="score-hidden">The score uses scoring labels that are outside the defender's information. Switch to Observer view (top bar) to see it.</p>;
+  if (error) return <p role="alert" className="bad small">■ {error}</p>;
+  if (!score) return <p className="muted small" role="status">Scoring…</p>;
+  const pct = (n: number | null) => (n === null ? 'N/A' : n.toFixed(3));
+  return <div className="score-card" data-testid="score-card">
+    <div className="score-total"><strong data-testid="score-total">{score.score === null ? 'N/A' : score.score.toFixed(1)}</strong><span className="muted">/ 100 · {score.version} · <span className="tag obs">OBSERVER</span></span></div>
+    <div className="rs-tablewrap"><table className="rs-table"><thead><tr><th scope="col">Term</th><th scope="col" className="num">Value</th><th scope="col" className="num">Weight</th><th scope="col" className="num">Effective</th><th scope="col">Note</th></tr></thead>
+      <tbody>{score.terms.map((t) => <tr key={t.id}><th scope="row">{TERM_LABEL[t.id] ?? t.id}</th><td className="num mono">{t.applicable ? pct(t.value) : 'N/A'}</td><td className="num mono">{t.weight}</td><td className="num mono">{t.applicable ? t.effectiveWeight.toFixed(1) : 'N/A'}</td><td>{t.note}</td></tr>)}</tbody></table></div>
+    <p className="small">Raw harm <b className="mono">{score.raw.harm.toFixed(1)}</b> vs baseline (no defender) <b className="mono">{score.raw.baselineHarm.toFixed(1)}</b> · failed predictions <b className="mono">{score.failedPredictions.length}</b>{score.censoredFailures > 0 ? ` · ${score.censoredFailures} censored failure(s)` : ''}</p>
+    <p className="small muted">Fictional numerical simulation. Scores are not a real-world security guarantee.</p>
+  </div>;
+}
+
 export function ResultsPage({ c }: { c: Console }) {
   const { run, snapshot, before, view, compare, inspectTick, visibleAsset, inspect, orgExpanded, setOrgExpanded } = c;
   const story = useStory(c);
@@ -66,6 +96,7 @@ export function ResultsPage({ c }: { c: Console }) {
         </div>
       </div>
     </section>
+    <Section id="h-score" title="Score"><ScoreCard run={run} view={view} /></Section>
     <Section id="h-story" title="Incident story">
       {story && story.reached.length > 0
         ? <ol className="res-strip">{story.reached.map(({ stage, tick }) => <li key={stage}><button type="button" onClick={() => jump(tick)} title={`Open tick ${tick} in the simulation`}>

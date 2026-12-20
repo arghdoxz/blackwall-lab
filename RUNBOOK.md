@@ -1,4 +1,4 @@
-# Blackwall Lab runbook (Phase 06B)
+# Blackwall Lab runbook (Phase 07)
 
 Offline numerical defence game. Nothing here touches a real system. Models only return one JSON decision, which is validated against enums.
 
@@ -70,6 +70,26 @@ npm.cmd run blackwall -- replay runs/phase04-mock.json --until-tick 12
 - **Current** sends current inventory and evidence without existing history or retrieval. **Sensors** sends observed changes and limited episode memory. **Investigation** starts with partial inventory and reveals assets through observations and inspection. **Debug** is local and unranked. Browser **Run to end** pauses if defender inference misses. Use **Retry** on that tick or **Step** to move on.
 - In **Lesson experiments**, validate `restrict` → `release` for `integrity`. The paired training control retains containment after restoration and the candidate conditionally releases the repaired asset. Training seeds are 2101–2103, proposal seeds are 1101–1103, and holdout examples are 3101–3103. After a pass, click **Make active** and create a **Frozen active snapshot** run. Selecting an earlier passing snapshot restores it for new runs. Use **Memory ablation** for a paired run without episode memory. For CLI commands see `npm.cmd run blackwall -- help`.
 - For a bounded live smoke use `npm.cmd run blackwall -- run --seed 42 --defender specialists --visibility sensors --max-requests 2 --out runs/phase04-live-defender.json`. The deliberate request ceiling causes later decisions to be logged as misses. A live smoke checks routing and validation, with too few decisions for a performance comparison.
+
+## Research bench (Phase 07)
+
+```powershell
+npm.cmd run blackwall -- versions                                   # version registry
+npm.cmd run blackwall -- score runs/<record>.json                   # score/1 breakdown of one completed record
+npm.cmd run blackwall -- bench create --preset baseline-20          # prints the experiment id (125 jobs)
+npm.cmd run blackwall -- bench run <id> --trial 2                   # first 2 dev seeds, then pauses
+npm.cmd run blackwall -- bench run <id>                             # full run, or resume after stop/crash
+npm.cmd run blackwall -- bench stop <id>                            # from another window: stops after the current job
+npm.cmd run blackwall -- bench status <id>
+npm.cmd run blackwall -- bench report <id>                          # reports/generated/<id>/{report.json,results.csv,summary.html}
+npm.cmd run blackwall -- bench verify <id> --sample 10              # replays stored records; exit 1 on mismatch
+```
+
+- Presets: `baseline-20` (First Contact, dev 41–60, held-out 9001–9005, arms none/playbook/adaptive/diag-shutdown), `scenario-sweep --scenario <id>` (fixed-trace pairing), `trial` (seeds 41–42), `model-smoke` (seed 42, at most 2 live requests per run, 4 per experiment), `model-heldout --snapshot <lessonId>` (frozen memory). Budgets: `--max-requests`, `--max-tokens`, `--max-wall-ms`; pass raised values to `bench run` to resume a `budget_exhausted` experiment. `--retry-failed` requeues failed jobs.
+- A killed runner is safe: run `bench run <id>` again. Its stale lease is taken over after 60 s or immediately if its process is gone. Results are never duplicated.
+- The web **Research** page creates experiments from presets, runs a 2-seed trial, starts, stops and resumes, and shows progress, budgets, tables, charts and downloads. Model sweeps with live Basalt are long; start them yourself (CLI or the page) and leave the window open.
+- Scores are a fictional numerical simulation measure, not a real-world security guarantee. Invalid runs (mock, provider outage, coverage < 0.9, request ceiling) are listed with reasons and never ranked.
+- Tests: `npm.cmd run test:bench` (headless gate, about 25 s) and `npm.cmd run test:research` (Chrome; screenshots to `exports/phase07/`).
 
 ## Saves, data and import
 - Saves are stored in SQLite at `data/blackwall.sqlite` (git-ignored). Set `BLACKWALL_DATA_DIR` to use another folder. To reset all saves, stop the server and delete that file.

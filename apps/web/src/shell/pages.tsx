@@ -19,6 +19,7 @@ function Page({ title, lead, children, wide }: { title: string; lead?: string; c
 
 export { SetupPage } from '../pages/SetupPage';
 export { ResultsPage } from '../pages/ResultsPage';
+export { ResearchPage } from '../pages/ResearchPage';
 
 export function SavesPage({ c }: { c: Console }) {
   return <Page title="Saves" lead="Save, load, branch from a recorded tick, export and import run records." wide>

@@ -328,3 +328,47 @@ These were taken at 1366×768 on generated organizations. Raw heap is a single C
 **Triangles.** At 200 assets on Balanced, the triangle count rose from about 87k to about 181k.
 
 **Artifacts.** Before and after captures are in `exports/phase06b/before/` and `exports/phase06b/after/`, both gitignored.
+
+## Phase 07 — Research bench (2026-12-20)
+
+**Environment.** Windows 11 Home, Node 26.15.1, npm 11.21.3, Chrome 159 (browser gates run with the command sandbox disabled so Chrome's GPU process starts). Basalt at `http://127.0.0.1:8080/v1`, model `qwen4-35b-a3b-ud-iq2_xs`, for the single live smoke only. Migration 4 (`experiments`, `bench_jobs`) is applied automatically on start.
+
+**Status.** Implemented and tested: `score/1`, version registry, paired fixed-trace sweeps, budgets, crash-safe queue with stop/resume, held-out splits, reproducible reports with charts, CLI `bench`, server API, Research page, observer score card. Live inference: one bounded smoke (2 calls). Skipped: real console Ctrl+C (4b). Not run: overnight live model sweeps (user-triggered by design).
+
+| Command | Result |
+|---|---|
+| `npx vitest run` | 26 files, 277 tests passed (score 13, bench 20, bench-report 13, bench-api 9 new). |
+| `npm.cmd run build` | Web build and both typechecks passed. |
+| `npm.cmd run test:bench` | 9 pass, 0 fail, 1 skip (about 25 s); `exports/phase07/gate-results.json`. |
+| `npm.cmd run test:research` | Passed; screenshots and `browser-results.json` in `exports/phase07/`. |
+| `npm.cmd run test:e2e`, `test:cinematic`, `test:visual` | All exit 0; visual 96 pass, 0 fail, 2 skip (pre-existing). |
+| `npm.cmd run blackwall -- compare --seed 42 --defenders none,playbook,adaptive` | 28/25/68 completed; hashes 107dfca867a2, f2bb96e9d72f, 74bdd157e6e8 unchanged. |
+| `npm.cmd run blackwall -- episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive` | Exit 0; 69/73/70/67/69 completed, harm 327/177/102/148/238 (unchanged). |
+| `npm.cmd run blackwall -- fixture` | PASSED. |
+| Legacy v1 replay | Hash match (vitest and gate check 9). |
+
+**`test:bench` evidence (gate items 2–8).**
+1. `baseline-20`: 125/125 jobs. Dev n=20: adaptive 86.7±0.3, none 14.0±0.4, playbook 11.1±0.0, diag-shutdown 7.3±0.0. Held-out n=5 reported separately (adaptive 86.7, none 14.2). Adaptive − none +72.7 [72.6, 72.8], W/T/L 20/0/0. Degeneracy passed in both splits; diag-shutdown false-positive mean 9.0, jobs term 0.208.
+2. Outbreak fixed-trace sweep: 100/100; trace plays identical across all arms on all 20 seeds; adaptive 80.1±0.9, none 21.1±3.9, playbook 16.4±3.1, diag-shutdown 7.6±0.2; adaptive − none +59.0, W/T/L 20/0/0.
+3. Hard kill (`taskkill /F /T`) at 30/525 with one job left running and a stale lease. Resume reclaimed it and finished 525/525, 0 duplicates, every record file referenced, 125 rows identical to an uninterrupted control (finalStateHash, score, recordHash).
+4. `bench stop` from a second process: runner exited 0, status `stopped` at 32/525, lease released; resume completed 525/525. (4b console Ctrl+C skipped: Windows cannot deliver it to a detached child; the shared AbortController path is unit-tested.)
+5. Budget: `--max-requests 5` with mock model arms → `budget_exhausted` at 5/5; resume with `--max-requests 100000` completed; counters 43 requests / 80,200 tokens equal the sum of job usage.
+6. Spec rejections exit 2: dev/held-out overlap, lesson-seed overlap, learning memory, ablation memory, debug visibility.
+7. Mock outage: model arm 5/5 `invalid` ("MOCK – not live inference; provider unavailable"), absent from ranking, listed in the invalid table; 5 failed predictions listed; mock never labelled live.
+8. Reports byte-identical across two generations; `bench verify --sample 10` exit 0; a tampered record → exit 1 with MISMATCH.
+
+**Live smoke (gate item 9, ≤4 calls approved).** `npm.cmd run blackwall -- bench create --preset model-smoke --name live-smoke` then `bench run <id>` (temporary data dir; evidence copied to `exports/phase07/live-smoke/`). 2 live requests, 3,696 tokens. Tick 6 restore file-svc (6,279 ms, 1,727/75 tokens), tick 8 wait (3,742 ms). The 22 later decisions were missed after the ceiling, so the model job is `invalid` (coverage 0.08, ceiling hit) and its 13.7 is not ranked. Adaptive 86.9, baseline 13.6. `bench verify` 3/3 ok. This verifies routing, validation and invalid-run handling only; it is not a model benchmark.
+
+**Browser gate (gate item 10).** Research nav and route; trial experiment created (16 jobs); a 2-seed trial ran 8 jobs and paused; resume completed 16/16 with 4 ranked rows and strip, paired and history charts; Stop paused a second experiment (153/180) and it stayed paused; the defender view hides the score card; the observer view shows 87.3/100 (incident begun at tick 0 in the browser, so it differs from the CLI's tick-5 86.9). Screenshots at 1366×768 (dark and light) and 1920×1080 were inspected.
+
+**Independent review (Sonnet, read-only).** No blocking defects. Fixed:
+- Record files now include the lease token, so a runner that lost its lease cannot overwrite or delete a committed record.
+- A heartbeat that finds the lease gone aborts the runner, which then throws without writing experiment status.
+- Progress callbacks can no longer turn a committed job into a failed one.
+- Failed-job error text is stripped of local paths and capped at 500 characters.
+- History includes only comparable experiments created no later than the reported one, so old reports stay byte-stable.
+- The paired-difference chart caption no longer overlaps the first panel title.
+
+Documented and not fixed: usage from aborted or failed jobs is not counted toward budgets; `--trial N` beyond the dev seed count spills into held-out jobs; recovery censoring (failures in the last 10 ticks still unresolved are excluded rather than scored 0) deviates from the plan's wording.
+
+**Findings.** Playbook scores below none on First Contact (11.1 vs 14.0): it completes fewer jobs and does not reduce harm. The formula was not tuned to change this.

@@ -179,3 +179,66 @@ export const api = {
   recordUrl: (id: string) => `/api/runs/${id}/record`,
   record: (id: string) => call<unknown>('GET', `/api/runs/${id}/record`),
 };
+
+// ---- Research bench (phase 07). Shapes mirror apps/server/src/bench; only the fields the page reads are typed. ----
+export interface BenchPreset { preset: string; description: string; arms: string[]; dev: number[]; heldout: number[]; jobs: number; needsScenario: boolean; modelArms: boolean }
+export interface BenchPresets { presets: BenchPreset[]; arms: string[]; defaults: { budgets: BenchBudgets }; scenarios: string[] }
+export interface BenchBudgets { maxWallMs: number; maxRequests: number; maxTokens: number; maxSpendMicros: number }
+export interface BenchCounters { wallMs: number; requests: number; tokens: number; spendMicros: number }
+export interface BenchExperiment {
+  id: string; name: string; preset: string; status: string; createdAt: string; updatedAt: string;
+  counts: Record<string, number>; total: number; done: number; counters: BenchCounters; budgets: BenchBudgets; stopRequested: boolean;
+  active: 'here' | 'elsewhere' | null; mock: boolean; pairing: string; arms: string[]; seeds: { dev: number; heldout: number }; lastError: string | null;
+  progress: { trial: number | null; startedAt: string; current: { split: string; seed: number; arm: string } | null; finished: number; total: number } | null;
+}
+export interface BenchSummary { n: number; mean: number; sd: number | null; median: number; min: number; max: number }
+export interface BenchArmStats {
+  arm: string; role: 'ranked' | 'diagnostic'; n: number; nInvalid: number; sources: Record<string, number>; score: BenchSummary | null; scoreNA: number;
+  scores: { seed: number; score: number }[]; metrics: Record<string, BenchSummary | null>;
+}
+export interface BenchPaired { arm: string; role: 'ranked' | 'diagnostic'; reference: string; n: number; seeds: number[]; diffs: number[]; mean: number | null; ci: [number, number] | null; wins: number; ties: number; losses: number }
+export interface BenchPairing {
+  pairing: 'fixed-trace' | 'interactive'; label: string; seeds: number[]; reference: string | null; ranking: string[];
+  arms: BenchArmStats[]; diagnostics: BenchArmStats[]; paired: BenchPaired[];
+  refusedPairs: { count: number; rows: { arm: string; reference: string; seed: number; reason: string }[] };
+  degeneracy: { applicable: boolean; bestArm: string | null; pass: boolean | null; checks: { arm: string; pass: boolean | null; statement: string }[]; statement: string };
+}
+export interface BenchHistorySplit {
+  split: string; experiments: { id: string; name: string; label: string; createdAt: string }[];
+  arms: { arm: string; points: ({ n: number; mean: number; lo: number | null; hi: number | null } | null)[] }[];
+}
+export interface BenchReportView {
+  version: string; disclaimer: string; labels: string[];
+  manifest: { experimentId: string; name: string; preset: string; createdAt: string; spec: { arms: string[]; pairing: string; scenario?: string; provider: { mock: boolean; mockOutage: boolean } };
+    scoreDefinition: { version: string; healthyThreshold: number; recoveryDeadline: number; censoring: string; renormalization: string; weights: { id: string; label: string; weight: number; definition: string; na: string }[] } };
+  status: { status: string; counts: Record<string, number>; total: number; counters: BenchCounters; budgets: BenchBudgets; usedFraction: { wallMs: number; requests: number; tokens: number; spendMicros: number } };
+  splits: { split: 'dev' | 'heldout'; seedCount: number; seeds: number[]; pairings: BenchPairing[] }[];
+  invalidRuns: { split: string; seed: number; arm: string; source: string; reasons: string[]; score: number | null }[];
+  failedJobs: { split: string; seed: number; arm: string; attempt: number; error: string }[];
+  failedPredictions: { total: number; shown: number; cap: number; rows: { split: string; seed: number; arm: string; valid: boolean; tick: number; action: string; target: string; detail: string }[] };
+  history: { preset: string; note: string; splits: BenchHistorySplit[] };
+}
+export interface BenchCreate {
+  preset: string; name?: string; scenario?: string; arms?: string[]; dev?: { from: number; to: number } | null; heldout?: { from: number; to: number } | null;
+  budgets?: Partial<BenchBudgets>; mockProvider?: boolean; mockOutage?: boolean;
+}
+export interface ScoreTermView { id: string; weight: number; applicable: boolean; value: number | null; effectiveWeight: number; numerator: number | null; denominator: number | null; note: string }
+export interface ScoreView {
+  version: string; score: number | null; terms: ScoreTermView[]; censoredFailures: number;
+  raw: { harm: number; baselineHarm: number; inferenceCoverage: number | null; latencyP50Ms: number | null; latencyP95Ms: number | null };
+  failedPredictions: { tick: number; action: string; targetId: string; detail: string }[];
+}
+export const benchApi = {
+  presets: () => call<BenchPresets>('GET', '/api/bench/presets'),
+  list: () => call<{ experiments: BenchExperiment[] }>('GET', '/api/bench/experiments'),
+  create: (body: BenchCreate) => call<BenchExperiment>('POST', '/api/bench/experiments', body),
+  get: (id: string) => call<{ experiment: BenchExperiment; report: BenchReportView }>('GET', `/api/bench/experiments/${encodeURIComponent(id)}`),
+  start: (id: string, body: { trial?: number; budgets?: Partial<BenchBudgets> } = {}) => call<BenchExperiment>('POST', `/api/bench/experiments/${encodeURIComponent(id)}/start`, body),
+  stop: (id: string) => call<{ mode: string; experiment: BenchExperiment }>('POST', `/api/bench/experiments/${encodeURIComponent(id)}/stop`, {}),
+  download: async (id: string, format: 'json' | 'csv' | 'html'): Promise<Blob> => {
+    const res = await fetch(`/api/bench/experiments/${encodeURIComponent(id)}/report.${format}`, { headers: { 'x-blackwall-session': token } });
+    if (!res.ok) throw new ApiError(res.status, `Download failed (HTTP ${res.status})`);
+    return res.blob();
+  },
+  score: (runId: string) => call<ScoreView>('GET', `/api/runs/${encodeURIComponent(runId)}/score?view=observer`),
+};

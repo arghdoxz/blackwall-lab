@@ -1,0 +1,77 @@
+/* Research page. Tokens only (design/tokens.css); Operator density. Chart --bw-* variables are mapped to the app tokens here. */
+.research-page {
+  --bw-text: var(--c-text); --bw-text2: var(--c-text-2); --bw-muted: var(--c-text-2); --bw-line: var(--c-line); --bw-line-soft: var(--c-line-soft);
+  --bw-surface: var(--c-surface); --bw-healthy: var(--c-healthy); --bw-defense: var(--c-defense); --bw-investigate: var(--c-investigate);
+  --bw-threat: var(--c-threat); --bw-adapt: var(--c-adapt); --bw-font: var(--font-ui); --bw-mono: var(--font-mono);
+}
+.page.research-page { max-width: 1480px; }
+.rs-detail { min-width: 0; }
+.rs-layout { display: grid; grid-template-columns: minmax(320px, 400px) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+.rs-side { display: grid; gap: var(--space-4); min-width: 0; }
+.rs-main { min-width: 0; }
+.rs-panel { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: var(--radius-md); padding: var(--space-3); min-width: 0; }
+.rs-panel h2, .rs-h2-inline { margin: 0 0 var(--space-2); font-size: var(--text-md); }
+.rs-panel > summary { cursor: pointer; }
+.rs-h2-inline { display: inline; }
+.rs-err { margin-bottom: var(--space-3); }
+.rs-empty { padding: var(--space-4) 0; }
+.rs-tablewrap { overflow: auto; border: 1px solid var(--c-line-soft); border-radius: var(--radius-sm); margin: var(--space-2) 0; max-height: 360px; }
+.rs-table { font-size: var(--text-xs); }
+.rs-table th, .rs-table td { padding: 3px 8px; white-space: nowrap; }
+.rs-table td:last-child, .rs-table th:last-child { white-space: normal; }
+.rs-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.rs-table tbody th { font-weight: 600; }
+.rs-table tr.sel { background: var(--c-raised); }
+.rs-side .rs-table th[scope=row] { white-space: normal; max-width: 150px; }
+.rs-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-2xs); font-weight: 700; padding: 1px 7px; border-radius: var(--radius-pill); border: 1px solid currentColor; letter-spacing: .02em; white-space: nowrap; }
+.rs-chip.ok { color: var(--c-healthy); background: var(--c-healthy-bg); }
+.rs-chip.warn { color: var(--c-investigate); background: var(--c-investigate-bg); }
+.rs-chip.bad { color: var(--c-threat); background: var(--c-threat-bg); }
+.rs-chip.dim { color: var(--c-text-2); background: var(--c-raised); }
+.rs-form { display: grid; gap: var(--space-2); margin-top: var(--space-2); }
+.rs-form label { margin: 0; display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.rs-form label.check { justify-content: flex-start; }
+.rs-form input[type=text], .rs-form input[type=number], .rs-form select { margin-left: 0; width: 55%; min-width: 0; }
+.rs-form fieldset { border: 1px solid var(--c-line-soft); border-radius: var(--radius-sm); margin: 0; padding: var(--space-2) var(--space-3); min-width: 0; }
+.rs-form legend { color: var(--c-text-2); font-size: var(--text-xs); padding: 0 4px; }
+.rs-range { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+.rs-range legend { grid-column: 1 / -1; }
+.rs-range label { flex-direction: column; align-items: stretch; gap: 2px; font-size: var(--text-xs); color: var(--c-text-2); }
+.rs-range input[type=number] { width: 100%; }
+.rs-arms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--space-3); }
+.rs-arms legend { grid-column: 1 / -1; }
+.rs-note { margin: 0; }
+.rs-dhead { display: flex; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+.rs-dhead > div { flex: 1; min-width: 240px; }
+.rs-dhead h2 { margin: 0; font-size: var(--text-xl); }
+.rs-dhead p { margin: 2px 0 0; }
+.banner.warn-banner { border: 1px solid var(--c-investigate); background: var(--c-investigate-bg); color: var(--c-text); border-radius: var(--radius-sm); padding: 6px 10px; margin: var(--space-2) 0; }
+.rs-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-3) 0; padding: var(--space-2) 0; border-top: 1px solid var(--c-line-soft); border-bottom: 1px solid var(--c-line-soft); }
+.rs-actions .grow { flex: 1; }
+.rs-progress { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: var(--space-4); }
+.rs-bar-row { display: grid; grid-template-columns: 82px minmax(120px, 360px) minmax(0, 1fr); gap: var(--space-3); align-items: center; }
+.rs-bar-label { color: var(--c-text-2); font-size: var(--text-xs); }
+.rs-bar { height: 10px; background: var(--c-sunken); border: 1px solid var(--c-line); border-radius: var(--radius-pill); overflow: hidden; }
+.rs-bar > i { display: block; height: 100%; background: var(--c-healthy); transition: width .25s ease; }
+.rs-bar.budget > i { background: var(--c-defense); }
+.rs-bar.budget[data-warn=true] > i { background: var(--c-investigate); }
+@media (prefers-reduced-motion: reduce) { .rs-bar > i { transition: none; } }
+.rs-report { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: var(--space-4); }
+.rs-split { border-top: 1px solid var(--c-line); padding-top: var(--space-3); }
+.rs-split h3 { margin: 0 0 var(--space-2); font-size: var(--text-lg); }
+.rs-block { margin: var(--space-3) 0 var(--space-4); }
+.rs-block h4 { margin: 0 0 2px; font-size: var(--text-md); }
+.rs-block h5, .rs-split h4 { margin: var(--space-3) 0 2px; font-size: var(--text-sm); color: var(--c-text-2); }
+.rs-chart { margin: var(--space-2) 0; max-width: 760px; }
+.rs-chart svg { display: block; max-width: 100%; height: auto; }
+.rs-diag { border: 1px dashed var(--c-line); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); margin: var(--space-2) 0; }
+.rs-diag p { margin: 4px 0; }
+.rs-diag ul { margin: 2px 0 0; padding-left: 18px; }
+.research-page button:focus-visible, .research-page input:focus-visible, .research-page select:focus-visible, .research-page summary:focus-visible { outline: 2px solid var(--c-investigate); outline-offset: 2px; }
+@media (max-width: 1100px) { .rs-layout { grid-template-columns: 1fr; } }
+
+/* Results page score card */
+.score-card { display: grid; gap: var(--space-2); }
+.score-total { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+.score-total strong { font-size: var(--text-2xl); font-family: var(--font-mono); }
+.score-card .rs-table td, .score-card .rs-table th { padding: 3px 8px; }

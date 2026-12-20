@@ -30,6 +30,46 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 2, sql: `ALTER TABLE saves ADD COLUMN provenance TEXT NOT NULL DEFAULT 'local'` },
   { version: 3, sql: `CREATE TABLE lesson_snapshots (id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
     CREATE TABLE lesson_selection (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), snapshot_id TEXT REFERENCES lesson_snapshots(id));` },
+  // 4: research bench (phase 07): experiments and their queued jobs.
+  {
+    version: 4,
+    sql: `CREATE TABLE experiments (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      preset TEXT NOT NULL,
+      spec_json TEXT NOT NULL,
+      versions_json TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('created','running','paused','stopped','budget_exhausted','complete','failed')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      wall_ms INTEGER NOT NULL DEFAULT 0,
+      requests INTEGER NOT NULL DEFAULT 0,
+      tokens INTEGER NOT NULL DEFAULT 0,
+      spend_micros INTEGER NOT NULL DEFAULT 0,
+      budgets_json TEXT NOT NULL,
+      stop_requested INTEGER NOT NULL DEFAULT 0,
+      lease_owner TEXT,
+      lease_heartbeat TEXT
+    );
+    CREATE TABLE bench_jobs (
+      experiment_id TEXT NOT NULL REFERENCES experiments(id),
+      split TEXT NOT NULL CHECK (split IN ('dev','heldout')),
+      seed INTEGER NOT NULL,
+      arm TEXT NOT NULL,
+      ord INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending','running','done','failed','invalid')),
+      attempt INTEGER NOT NULL DEFAULT 0,
+      lease TEXT,
+      lease_heartbeat TEXT,
+      result_json TEXT,
+      record_path TEXT,
+      record_hash TEXT,
+      wall_ms INTEGER,
+      started_at TEXT,
+      finished_at TEXT,
+      UNIQUE (experiment_id, split, seed, arm)
+    );
+    CREATE INDEX bench_jobs_queue ON bench_jobs (experiment_id, status, ord);` },
 ];
 
 /** Hard cap on stored saves (save and import answer 409 beyond it). */
@@ -81,6 +121,8 @@ export class Store {
     mkdirSync(dataDir, { recursive: true });
     this.file = join(dataDir, 'blackwall.sqlite');
     this.db = new DatabaseSync(this.file);
+    // The CLI and the server may both open this file (research bench): WAL plus a busy timeout lets them share it.
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
     this.migrate();
   }
 
@@ -100,6 +142,11 @@ export class Store {
         throw e;
       }
     }
+  }
+
+  /** The shared connection (bench store). Not part of the saves API. */
+  rawDb(): DatabaseSync {
+    return this.db;
   }
 
   schemaVersion(): number {
