@@ -163,11 +163,11 @@ tools/bench-org.ts  size/time/prompt benchmark
 - The commit convention is in docs/version-control.md. Run `npm run git:setup` once per clone.
 
 ## Next exact task
-All phases are implemented. Next: work through the "Provisional until" checklist in `docs/release.md` on real hardware and accounts, record the results in `docs/verification.md`, then drop the provisional label. Optionally run `prompts/AUDIT.txt` for an independent final audit, and attach the zip with `gh release create` if wanted. Keep these checks green:
-- `npm.cmd test` (293 tests), `npm.cmd run build`, `npm.cmd run package:win` and `npm.cmd run test:release` (14 checks).
+**Phase 09 | Sandbox opposition is planned and not implemented.** The user plays the opposition cards by hand, in sandbox style. There is no budget, and the win, lose and score rules are unchanged. Start from `prompts/09.txt`, which points to `brief/PHASES.md` §09 and the detailed design and gate in `docs/phase09-plan.md`. The only scaffold is `packages/core/test/player-opposition.test.ts`: `it.todo` items that pass as todo. Implement them, then follow the plan's acceptance list. Keep the Phase 08 checks green:
+- `npm.cmd test`, `npm.cmd run build`, `npm.cmd run package:win` and `npm.cmd run test:release` (14 checks).
 - `npm.cmd run test:bench` (9 pass, 1 skip) and `npm.cmd run test:research` (Chrome needs the command sandbox disabled).
 - The First Contact compare: 28/25/68 completed for none/playbook/adaptive at seed 42, hashes 107dfca867a2/f2bb96e9d72f/74bdd157e6e8.
 - The legacy v1 fixture replay; `episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive`; `npx blackwall fixture`.
 - `npm.cmd run test:e2e`, `test:cinematic` and `test:visual`.
 
-No approvals are pending. Overnight bench runs with live models need the user to start them.
+Still open from Phase 08: the "Provisional until" checklist in `docs/release.md`. Pushing to `origin` needs the user's approval each session.
