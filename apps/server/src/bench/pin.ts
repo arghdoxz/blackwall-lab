@@ -26,7 +26,8 @@ export function gitCommit(root = REPO_ROOT): string {
       for (const line of readFileSync(packed, 'utf8').split(/\r?\n/)) if (line.endsWith(` ${ref}`)) return line.split(' ')[0]!.slice(0, 40);
     }
   } catch { /* fall through */ }
-  return 'unknown';
+  const release = process.env.BLACKWALL_RELEASE;
+  return release ? `release:${release}` : 'unknown';
 }
 
 /** Configured provider's model id and sampling parameters; null when the experiment uses no live model. */

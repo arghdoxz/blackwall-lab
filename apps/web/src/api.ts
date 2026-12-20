@@ -119,6 +119,14 @@ export interface Lessons { active: string | null; snapshots: LessonSnapshot[] }
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="blackwall-session"]')?.content ?? '';
 
+export type SetupMode = 'demo' | 'local' | 'cloud';
+export interface SetupState {
+  completed: boolean; mode: SetupMode | null; desktop: boolean;
+  config: { state: 'ok' | 'default' | 'malformed'; source: 'local' | 'example' | 'builtin'; file: string; reason?: string; baseUrl: string; model: string };
+}
+export interface DesktopBridge { getInfo(): Promise<{ version: string; isDesktop: true; dataFolder: string }>; openDataFolder(): Promise<void>; quit(): Promise<void> }
+declare global { interface Window { blackwallDesktop?: DesktopBridge } }
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
@@ -144,6 +152,10 @@ async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: u
 export const api = {
   status: () => call<Status>('GET', '/api/status'),
   providerTest: (mockProvider: boolean) => call<ProviderTestResult>('POST', '/api/provider/test', { mockProvider }),
+  setupState: () => call<SetupState>('GET', '/api/setup'),
+  setupProvider: (baseUrl: string, model: string) => call<SetupState>('POST', '/api/setup/provider', { baseUrl, model }),
+  setupRepair: () => call<{ backup: string; setup: SetupState }>('POST', '/api/setup/repair', {}),
+  setupComplete: (mode: SetupMode) => call<SetupState>('POST', '/api/setup/complete', { mode }),
   scenarios: () => call<ScenarioOptions>('GET', '/api/scenarios'),
   createRun: (seed: number, defender: DefenderKind, mockProvider: boolean, org?: OrgChoice, opposition?: OppositionSelection, harness?: HarnessConfig, clock?: ClockSettings) => call<{ id: string }>('POST', '/api/runs', { seed, defender, mockProvider, ...(org ? { org } : {}), ...(opposition ? { opposition } : {}), ...(harness ? { harness } : {}), ...(clock ? { clock } : {}) }),
   routes: () => call<{ routes: ListedRoute[] }>('GET', '/api/providers'),

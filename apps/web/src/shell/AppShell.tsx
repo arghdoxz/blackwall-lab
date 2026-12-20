@@ -7,6 +7,7 @@ import { ProvidersPage, ResearchPage, ResultsPage, SavesPage, SettingsPage, Setu
 import { runProvenance } from './provenance';
 import { SimulationPage } from './SimulationPage';
 import { useRoute, type Route } from './route';
+import { WelcomeWizard, useFirstRunRedirect } from '../pages/WelcomeWizard';
 import './shell.css';
 
 const NAV: { route: Route; label: string; icon: IconName }[] = [
@@ -55,6 +56,7 @@ function useShortcuts(c: Console, route: Route) {
 export function AppShell({ c }: { c: Console }) {
   const route = useRoute();
   useShortcuts(c, route);
+  useFirstRunRedirect(route);
   const { run, layout, setLayout, view, setView, theme, setTheme, inspectTick, latestTick, tick, err, can } = c;
   const prov = runProvenance(run);
   const replay = inspectTick !== null;
@@ -92,6 +94,7 @@ export function AppShell({ c }: { c: Console }) {
       {route === 'saves' && <SavesPage c={c} />}
       {route === 'providers' && <ProvidersPage c={c} />}
       {route === 'settings' && <SettingsPage c={c} />}
+      {route === 'welcome' && <WelcomeWizard c={c} />}
     </main>
   </div>;
 }

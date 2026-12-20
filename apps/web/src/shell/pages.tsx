@@ -9,6 +9,7 @@ import { GuardianGlyph } from '../design/GuardianGlyph';
 import type { ClockSettings, DefenderKind } from '../api';
 import type { Console } from '../useConsole';
 import { go } from './route';
+import { DesktopVersion } from '../pages/WelcomeWizard';
 
 function Page({ title, lead, children, wide }: { title: string; lead?: string; children: ReactNode; wide?: boolean }) {
   return <div className="page-scroll"><div className={`page${wide ? ' wide-page' : ''}`}>
@@ -68,6 +69,12 @@ export function SettingsPage({ c }: { c: Console }) {
     <section className="panel" aria-labelledby="h-keys">
       <h2 id="h-keys">Keyboard</h2>
       <dl className="keys">{SHORTCUTS.map(([k, d]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{d}</dd></div>)}</dl>
+    </section>
+    <section className="panel" aria-labelledby="h-wiz">
+      <h2 id="h-wiz">Setup wizard</h2>
+      <p className="small muted">Re-run the first-run guide to check settings, pick demo or a local provider, and test it.</p>
+      <div className="row"><button onClick={() => go('welcome')}>Run setup wizard again</button>
+        {window.blackwallDesktop && <><button onClick={() => void window.blackwallDesktop?.openDataFolder()}>Open data folder</button><DesktopVersion /></>}</div>
     </section>
     <FixturePanel />
     <div className="about"><GuardianGlyph state="monitoring" size={40} /><p className="small muted">Blackwall Lab is an offline defensive research simulation. All adversarial behaviour is a fictional numerical game.</p></div>

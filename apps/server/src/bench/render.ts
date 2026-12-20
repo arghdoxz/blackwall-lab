@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeXml, historyChart, pairedDiffChart, scoreStripChart } from '@blackwall/core';
-import { REPO_ROOT } from './pin';
+import { resolveReportsDir } from '../paths';
 import { METRIC_KEYS, type ArmStats, type BenchReport, type PairingReport } from './report';
 
 const TERM_IDS = ['jobs', 'harm', 'protected', 'recovery', 'adaptation'];
@@ -120,7 +120,7 @@ export function toHtml(report: BenchReport): string {
   return h;
 }
 
-export const defaultReportDir = (experimentId: string): string => join(REPO_ROOT, 'reports', 'generated', experimentId);
+export const defaultReportDir = (experimentId: string): string => join(resolveReportsDir(), 'generated', experimentId);
 
 export function writeReport(dir: string, report: BenchReport): { dir: string; json: string; csv: string; html: string } {
   mkdirSync(dir, { recursive: true });

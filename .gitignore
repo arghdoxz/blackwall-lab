@@ -89,3 +89,6 @@ desktop.ini
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Desktop build output
+dist-app/

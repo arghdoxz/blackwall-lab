@@ -146,7 +146,7 @@ const sceneInfo = () => browser.evaluate<Record<string, string | null>>(`(() => 
 try {
   await size(1366, 768);
   await browser.send('Performance.enable');
-  await browser.send('Page.navigate', { url: server.url });
+  await browser.send('Page.navigate', { url: `${server.url}?nowizard` });
   await until(`!!${node('[data-testid="run-state"]')}`, 'app loaded');
   await ready(0);
   extra.provider = 'mock/rules only (scripted mock provider, 3200 ms; never live inference)';

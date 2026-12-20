@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIFFICULTIES, MEMORY_MODES, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, VISIBILITIES, exportTransitions, extractTrace, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, replayRecord, resolveOpposition, traceSchema, validateLesson, type OrgSpec, type OrgTemplate, type RunRecord, type ScenarioSelection } from '@blackwall/core';
 import { ConfigError, buildPrompt, providerRoute, providerTest, routeSchema, syntheticProjection, type ProviderRoute } from '@blackwall/providers';
-import { DEFENDERS, REPO_ROOT, needsModel, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
+import { DEFENDERS, needsModel, runOne, saveRecord, setupProvider, type DefenderKind, type RunOutcome } from './runner';
 import { Store } from '../../server/src/store';
+import { resolveDataDir, resolveRunsDir } from '../../server/src/paths';
 import { runFixtureValidation } from '../../server/src/fixture/fixture.js';
 import { BENCH_HELP, cmdBench, cmdScore, cmdVersions } from './bench';
 import { UsageError, flagInt, flagStr, parseArgs, percentile, table, type Args } from './util';
@@ -95,7 +96,7 @@ function harnessFromArgs(a: Args, required: boolean) {
 
 function lessonFor(snapshot: string | undefined) {
   if (!snapshot) return {};
-  const store = new Store(process.env.BLACKWALL_DATA_DIR ?? join(REPO_ROOT, 'data'));
+  const store = new Store(resolveDataDir());
   try {
     const lesson = store.getLesson(snapshot);
     if (!lesson?.passed || store.listLessons().active !== snapshot) throw new UsageError('Select the active validated lesson snapshot');
@@ -105,7 +106,7 @@ function lessonFor(snapshot: string | undefined) {
 
 async function cmdLessons(a: Args): Promise<number> {
   const [action = 'list', value] = a.positional;
-  const store = new Store(process.env.BLACKWALL_DATA_DIR ?? join(REPO_ROOT, 'data'));
+  const store = new Store(resolveDataDir());
   try {
     if (action === 'list') console.log(JSON.stringify(store.listLessons(), null, 2));
     else if (action === 'propose' && value) console.log(JSON.stringify(proposeLessons(JSON.parse(readFileSync(value, 'utf8')) as RunRecord), null, 2));
@@ -210,7 +211,7 @@ async function cmdRun(a: Args): Promise<number> {
     console.log(`Blackwall run | seed ${seed} | defender ${kind} | org ${orgLabel(org)} (${orgHash(org).slice(0, 12)}) | incident at tick ${incidentAt} | evidence source: ${src}`);
     const out = await runOne(seed, kind, { incidentAt, org, opposition, harness, providers, ...lessonFor(harness?.snapshot), ...(setup ? { setup } : {}) });
     console.log('\n' + timeline(out.record) + '\n\n' + summary(out));
-    const file = saveRecord(out.record, flagStr(a, 'out') ?? join('runs', `run-seed${seed}-${kind}${setup?.source === 'mock' ? '-mock' : ''}.json`));
+    const file = saveRecord(out.record, flagStr(a, 'out') ?? join(resolveRunsDir(), `run-seed${seed}-${kind}${setup?.source === 'mock' ? '-mock' : ''}.json`));
     console.log(`record saved: ${file}`);
     return 0;
   } finally {

@@ -98,7 +98,7 @@ async function benchmark(size: number) {
 
 try {
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
-  await browser.send('Page.navigate', { url: server.url });
+  await browser.send('Page.navigate', { url: `${server.url}?nowizard` });
   await ready(0);
   await rendered();
   await value('.top nav select', 'dark');

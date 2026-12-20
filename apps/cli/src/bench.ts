@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DIFFICULTIES, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, SCORE_DEFINITION, scoreRecord, type OrgTemplate, type RunRecord } from '@blackwall/core';
 import { BenchRunner, type BenchProgress } from '../../server/src/bench/queue';
-import { currentRegistry, gitCommit, providerPin, pinVersions, REPO_ROOT } from '../../server/src/bench/pin';
+import { currentRegistry, gitCommit, providerPin, pinVersions } from '../../server/src/bench/pin';
 import { ARMS, PRESETS, buildSpec, type Preset, type PresetOverrides } from '../../server/src/bench/spec';
 import { buildReport, consoleSummary } from '../../server/src/bench/report';
 import { defaultReportDir, writeReport } from '../../server/src/bench/render';
@@ -11,6 +11,7 @@ import { BenchStore } from '../../server/src/bench/store';
 import { verifyExperiment } from '../../server/src/bench/verify';
 import { BenchError, type ExperimentRow } from '../../server/src/bench/types';
 import { Store } from '../../server/src/store';
+import { resolveDataDir } from '../../server/src/paths';
 import { UsageError, flagInt, flagStr, table, type Args } from './util';
 
 export const BENCH_HELP = `  blackwall versions                                     print the version registry, git commit and provider pin
@@ -27,7 +28,7 @@ export const BENCH_HELP = `  blackwall versions                                 
   Env: BLACKWALL_DATA_DIR (sqlite), BLACKWALL_EXPERIMENTS_DIR (record files, default <repo>/experiments)
 `;
 
-const dataDir = () => process.env.BLACKWALL_DATA_DIR ?? join(REPO_ROOT, 'data');
+const dataDir = () => resolveDataDir();
 
 /** "41-60", "41,42,50-52" -> sorted unique list. */
 export function parseSeeds(value: string, flag: string): number[] {

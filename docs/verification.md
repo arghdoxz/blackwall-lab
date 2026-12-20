@@ -372,3 +372,77 @@ These were taken at 1366×768 on generated organizations. Raw heap is a single C
 Documented and not fixed: usage from aborted or failed jobs is not counted toward budgets; `--trial N` beyond the dev seed count spills into held-out jobs; recovery censoring (failures in the last 10 ticks still unresolved are excluded rather than scored 0) deviates from the plan's wording.
 
 **Findings.** Playbook scores below none on First Contact (11.1 vs 14.0): it completes fewer jobs and does not reduce harm. The formula was not tuned to change this.
+
+## Phase 08 — Windows release (2026-12-20)
+
+**Environment.** Windows 11 Home, Node 26.15.1, npm 11.21.3, Chrome 159. Desktop runtime Electron 45.8.2 with bundled Node 24.24.0: `node:sqlite` works; `--permission` exists but `--allow-net` does not. Basalt at `http://127.0.0.1:8080/v1`, model `qwen4-35b-a3b-ud-iq2_xs`, used for one approved provider test only. No new migrations: `setup.json` in the data folder is a plain JSON file, and `config/local.json` is unchanged in format.
+
+**Status.**
+- **Implemented and tested:**
+  - Relocatable paths (`BLACKWALL_HOME`, `BLACKWALL_CONFIG_DIR`, `BLACKWALL_RUNS_DIR`, `BLACKWALL_REPORTS_DIR`, `BLACKWALL_WEB_DIST`, plus the existing variables).
+  - Built-in provider defaults and malformed-config recovery with path-free reasons.
+  - The setup API and the first-run wizard: demo, local provider, optional cloud.
+  - Idempotent clean shutdown with a WAL checkpoint.
+  - The esbuild server bundle and the Electron desktop app: sandboxed, context-isolated, no Node integration, three IPC calls with origin checks, navigation, popups and off-origin requests blocked, permissions denied.
+  - Unsigned portable zip, release manifest and distribution scan.
+  - START-LAB.bat flags `--check`, `--repair`, `--desktop`, `--help`.
+  - README and release documentation.
+- **Blocked by design:** the isolation fixture inside the desktop app, because the runtime lacks `--allow-net`. It still passes in browser mode.
+- **Not verified:** see "Provisional until" below.
+
+| Command | Result |
+|---|---|
+| `npx.cmd vitest run` | 28 files, 293 tests passed (277 + 16 new: setup API, paths, config recovery, shutdown, dist scan). |
+| `npm.cmd run build` | Web build and both typechecks passed. |
+| `npm.cmd run package:win` | Exit 0. `release/BlackwallLab-0.1.0-win-x64-portable.zip`, 162,368,399 bytes, sha256 `2670d2a656e8c0113acc988bf1b756efd055d38aac0f4913291faf76394e8dfa` (final rebuild, before the commit); manifest lists 86 files and `signed:false`. Distribution scan clean on the folder and the zip. |
+| `npm.cmd run test:release` | 14 pass, 0 fail, 0 skip; evidence in `exports/phase08/gate-results.json` plus wizard and malformed-config screenshots. |
+| `npm.cmd run test:e2e`, `test:cinematic`, `test:visual`, `test:research` | All exit 0 after gates switched to `?nowizard`. `test:visual` reported 96 pass, 0 fail, 2 skip (pre-existing). `test:e2e` and `test:visual` were rerun on the final tree. |
+| `npm.cmd run test:bench` | 9 pass, 0 fail, 1 skip (console Ctrl+C, unchanged). |
+| `npm.cmd run blackwall -- compare --seed 42 --defenders none,playbook,adaptive` | 28/25/68 completed; hashes 107dfca867a2 / f2bb96e9d72f / 74bdd157e6e8 unchanged. |
+| `npm.cmd run blackwall -- episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive` | Exit 0; 69/73/70/67/69 completed, harm 327/177/102/148/238 (unchanged). |
+| `npm.cmd run blackwall -- fixture` (browser mode, Node 26) | PASSED. |
+| `cmd /c .\START-LAB.bat --check` and `--help` | "Result: ready.", rc 0; usage printed. |
+| `npm.cmd run blackwall -- provider-test` (one live call) | Basalt listed and reported `qwen4-35b-a3b-ud-iq2_xs`; valid decision `restore file-svc`; 4,125 ms; 722/71 tokens. This is the same `providerTest` path the wizard uses, run from the CLI, not from inside the packaged app. |
+
+**`test:release` evidence.**
+- **a. Package and scan.** Zip and unpacked folder scan clean. Negative test: a planted `test.sqlite`, a `C:\Users\…` path and a personal-name string each give exit 1, listing every finding. A failed scan now deletes the zip and manifest.
+- **b. Manifest.** The zip sha256 matches; every listed file outside the asar exists with a matching size.
+- **c. Extraction.** The zip extracts to `%TEMP%\…\bw phase08 (release)\Blackwall Lab\`, a path with spaces and parentheses.
+- **d. First launch** with a fresh user-data folder whose path has spaces. The wizard opens at `127.0.0.1:<random>/#/welcome` and was completed in Demo mode through the UI at 1366×768. `/api/setup` returns `completed=true`, `mode=demo`, `desktop=true`.
+- **e. Offline baseline in the packaged app.** Seed 42, adaptive, 5 steps, then Begin incident, then run to end: 68 completed, hash `74bdd157e6e8` (identical to the CLI). Source `rules`, no live label.
+- **f. Save and quit.** The save was created. `blackwallDesktop.quit()` exited 0 in 126–190 ms; no non-empty `-wal` file was left.
+- **g. Relaunch.** The wizard was not shown again. The save is listed, load returned 201, and the replay-verified hash is `74bdd157e6e8`.
+- **h. Malformed `config/local.json`.** The app renders. `/api/setup` reports state `malformed` with the reason "config/local.json is not valid JSON (Unexpected end of JSON input)", which contains no path. **Repair settings** in the UI creates `local.json.broken-<UTC timestamp>` and the state returns to `default`.
+- **i. Renderer probes.** `require` and `process` are undefined. The bridge keys are exactly getInfo, openDataFolder and quit. `window.open` returns null. External navigation is blocked. `fetch('https://example.com')` rejects. An API call without the session token gets 403.
+- **j. Mock provider test.** Labelled `MOCK`, source `mock`.
+- **k. Fixture.** `{"supported":false,"reason":"this runtime lacks --allow-net; network denial cannot be enforced","last":null}`, which counts as blocked.
+- **l. Clean quits.** All exit 0 in under 200 ms.
+- **m. Clean browser-mode install.** 233 tracked and new files were copied without `node_modules` or `dist` into `%TEMP%\…\bw phase08 (browser)\Blackwall Lab`. `START-LAB.bat --no-open` logged "Installing dependencies", "added 119 packages in 4s", "Building the web UI (missing)" and "Starting Blackwall Lab". `npm ci` took 4.1 s (warm npm cache) and the build 2.5 s; the server was up in 8.5 s. `GET /` serves the session meta, and `/api/setup` returns `completed:false`.
+
+**Independent review (Sonnet, read-only).** No critical defects. All of the following were fixed:
+- A failed scan left the artifacts behind; they are now deleted.
+- Wizard save wiped custom provider fields; it now keeps them.
+- Setup write errors returned a bare 500 and left temp files; they now return a path-free `setup_write_failed` and remove the temp file.
+- A second quit during shutdown could skip the WAL checkpoint; it is now prevented.
+- `did-fail-load` and a missing `ready-to-show` left an invisible process; they now show an error dialog or the window.
+- Scan gaps: any drive letter, case-insensitive patterns, personal identifiers, and every non-binary file are now scanned.
+- Pre-commit review: the scan tools had personal identifiers hard-coded as patterns. They now derive them at run time from the OS username, git `user.name`/`user.email`, an optional git-ignored `config/dist-scan.local.json` and `BLACKWALL_SCAN_IDENTIFIERS`; tests use fake names. Re-verified: vitest 28 files / 293 tests pass; `package:win` scan clean with 4 identifiers derived; `test:release -- --no-package` 14 passed, 0 failed, 0 skipped.
+- The release manifest's `gitCommit` names the parent commit (a7d6ceb), because the zip is built before the Phase 08 commit. Rebuild after checkout to get a matching manifest.
+- START-LAB: a guarded `cd`, and the `.zip\` check is anchored to a path segment.
+
+Documented and not changed (in `docs/architecture.md`, Security notes): the session token is embedded in `index.html`; Electron fuses stay enabled; quit exits 0 after the 5 s close timeout; `localhost` is trusted as a name.
+
+**Known limitations.**
+- Release check h needed a harness retry: the first "Next" click, made right after opening `#/welcome` over a running simulation, was sometimes ignored. The cause is not identified. It may be a harness timing issue or a click race in the wizard. The normal first-run path (d) never needed a retry.
+- The release manifest records the commit the build started from. The zip is built from the working tree, not from a tag.
+- The fixture is blocked in the desktop app.
+- The Ctrl+C prompt in START-LAB is unverified.
+- No installer and no code signing.
+
+**Provisional until** (unverified platform tests; see `docs/release.md`):
+- the zip on a second machine with no Node or developer tools;
+- SmartScreen on a fresh account;
+- Windows 10;
+- a non-admin account;
+- a human double-click and visual check of the desktop window;
+- the Ctrl+C behaviour in cmd.

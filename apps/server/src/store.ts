@@ -206,6 +206,7 @@ export class Store {
 
   close(): void {
     try {
+      try { this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch { /* best effort */ }
       this.db.close();
     } catch {
       /* already closed */

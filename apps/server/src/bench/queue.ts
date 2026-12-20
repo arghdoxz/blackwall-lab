@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { registryDrift, scoreRecord, sha256Hex, type BaselineCache, type RunRecord, type VersionRegistry } from '@blackwall/core';
 import { needsProvider, oppositionFor, orgFor, judge, playArm, setupProvider, usageOf, type ProviderSetup } from './arms';
 import { currentRegistry, providerPin, REPO_ROOT } from './pin';
+import { resolveExperimentsDir } from '../paths';
 import { isModelArm, type BenchSpec } from './spec';
 import type { BenchStore } from './store';
 import { BASELINE_ARM, BenchError, DIAG_ARM, type BenchJobResult, type Budgets, type ExperimentRow, type ExperimentStatus, type JobRow } from './types';
@@ -15,7 +16,7 @@ export const LEASE_STALE_MS = 60_000;
 export const HEARTBEAT_MS = 5_000;
 
 export function experimentsDir(): string {
-  return process.env.BLACKWALL_EXPERIMENTS_DIR ?? join(REPO_ROOT, 'experiments');
+  return resolveExperimentsDir();
 }
 
 export type BenchProgress =

@@ -75,7 +75,7 @@ const key = async (k: string) => {
 
 try {
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
-  await browser.send('Page.navigate', { url: server.url });
+  await browser.send('Page.navigate', { url: `${server.url}?nowizard` });
   await ready(0);
   if (part !== 'pages') {
     await browser.evaluate("location.hash = '#/setup'");

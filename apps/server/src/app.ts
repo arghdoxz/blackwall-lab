@@ -1,21 +1,24 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { clockSchema, clockSpeedSchema, operatorOperationSchema } from '@blackwall/core';
 import { DEFENDERS, DIFFICULTIES, ENGINE_VERSION, ORG_MAX_SIZE, ORG_MIN_SIZE, ORG_TEMPLATES, SCENARIO_IDS, exportTransitions, firstContactOrg, generateOrg, harnessSchema, lessonSchema, orgHash, proposeLessons, resolveOpposition, validateLesson, type OrgSpec } from '@blackwall/core';
-import { ConfigError, ProviderScheduler, buildPrompt, createHarness, loadConfig, providerRoute, providerTest, routeSchema, startMockProvider, syntheticProjection, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
+import { ConfigError, DEFAULT_PROVIDER_CONFIG, ProviderScheduler, assertLoopbackUrl, buildPrompt, createHarness, inspectConfig, loadConfig, providerRoute, providerTest, routeSchema, startMockProvider, syntheticProjection, type MockProvider, type ProviderConfig, type ProviderRoute } from '@blackwall/providers';
 import { fixtureStatus, runAndCacheFixtureValidation } from './fixture/fixture.js';
 import { ImportError, validateImport } from './importer';
 import { BenchHttpError, BenchService, createExperimentBody, startExperimentBody } from './bench/service';
 import { Mutex } from './mutex';
+import { resolveConfigDir, resolveDataDir, resolveRunsDir, resolveWebDist } from './paths';
 import { RunError, RunManager, type DefenderKind } from './runs';
 import { SESSION_HEADER, checkRequest } from './security';
 import { serveStatic } from './static';
 import { QuotaError, Store } from './store';
 
 export const DEFAULT_PORT = 5317;
+const SETUP_MODES = ['demo', 'local', 'cloud'] as const;
 const MAX_BODY = 16 * 1024;
 /** Only POST /api/import may carry a large body (a full run record). */
 export const MAX_IMPORT_BODY = 8 * 1024 * 1024;
@@ -24,9 +27,15 @@ const DRAIN_CAP = 64 * 1024 * 1024;
 export interface ServerOptions {
   /** Preferred port (0 = any free). Falls back to a free port when busy. */
   port?: number;
+  /** Static web build. Default: env BLACKWALL_WEB_DIST, else apps/web/dist in the repo. */
   webDist?: string;
+  /** Default: env BLACKWALL_RUNS_DIR, ${BLACKWALL_HOME}/runs, else the repo's runs/. */
   runsDir?: string;
-  /** Directory for blackwall.sqlite. Default: env BLACKWALL_DATA_DIR, else the repo's data/ folder. */
+  /** Provider config folder. Default: env BLACKWALL_CONFIG_DIR, ${BLACKWALL_HOME}/config, else the repo's config/. */
+  configDir?: string;
+  /** Running inside the desktop shell (reported by /api/setup). Default: env BLACKWALL_DESKTOP === '1'. */
+  desktop?: boolean;
+  /** Directory for blackwall.sqlite. Default: env BLACKWALL_DATA_DIR, ${BLACKWALL_HOME}/data, else the repo's data/ folder. */
   dataDir?: string;
   /** Override provider baseUrl (e.g. a closed port in tests). */
   providerUrl?: string;
@@ -94,8 +103,9 @@ const viewQuery = z.enum(['defender', 'observer']);
 const snapshotQuery = z.object({ tick: z.coerce.number().int().min(0).max(100000), view: viewQuery.optional() }).strict();
 
 export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
-  const webDist = opts.webDist ?? fileURLToPath(new URL('../../web/dist', import.meta.url));
-  const runsDir = opts.runsDir ?? fileURLToPath(new URL('../../../runs', import.meta.url));
+  const webDist = resolveWebDist({ explicit: opts.webDist });
+  const runsDir = resolveRunsDir({ explicit: opts.runsDir });
+  const configDir = resolveConfigDir({ explicit: opts.configDir });
   const token = opts.token ?? randomBytes(32).toString('hex');
   const lock = new Mutex();
   const scheduler = new ProviderScheduler((signal) => lock.acquire(signal));
@@ -105,8 +115,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   let mockStarting: Promise<MockProvider> | null = null;
   let port = 0;
 
-  const loadProvider = (): { config: ProviderConfig; source: 'local' | 'example'; file: string } => {
-    const l = loadConfig(opts.providerUrl ? { providerUrl: opts.providerUrl } : {});
+  const loadProvider = (): { config: ProviderConfig; source: 'local' | 'example' | 'builtin'; file: string } => {
+    const l = loadConfig({ configDir, ...(opts.providerUrl ? { providerUrl: opts.providerUrl } : {}) });
     return { config: l.provider, source: l.source, file: l.file };
   };
   const getMock = async (): Promise<MockProvider> => {
@@ -125,8 +135,26 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const m = await getMock();
     return { config: { ...l.config, baseUrl: m.baseUrl, model: m.modelId }, source: 'mock' };
   };
-  const dataDir = opts.dataDir ?? process.env.BLACKWALL_DATA_DIR ?? fileURLToPath(new URL('../../../data', import.meta.url));
+  const dataDir = resolveDataDir({ explicit: opts.dataDir });
   const store = new Store(dataDir);
+  const desktop = opts.desktop ?? process.env.BLACKWALL_DESKTOP === '1';
+
+  // ---- first-run setup state (no secrets are ever written) ----
+  const setupFile = join(dataDir, 'setup.json');
+  const setupSchema = z.strictObject({ completed: z.literal(true), mode: z.enum(SETUP_MODES), at: z.string().max(40) });
+  const readSetup = (): { completed: boolean; mode: (typeof SETUP_MODES)[number] | null } => {
+    try {
+      const r = setupSchema.safeParse(JSON.parse(readFileSync(setupFile, 'utf8')));
+      return r.success ? { completed: true, mode: r.data.mode } : { completed: false, mode: null };
+    } catch { return { completed: false, mode: null }; }
+  };
+  const inspect = () => inspectConfig({ configDir, ...(opts.providerUrl ? { providerUrl: opts.providerUrl } : {}) });
+  /** Health of the file itself, ignoring URL overrides. */
+  const fileHealth = () => inspectConfig({ configDir, env: {} });
+  const setupBody = () => {
+    const c = inspect();
+    return { ...readSetup(), desktop, config: { state: c.state, source: c.source, file: c.file, ...(c.reason ? { reason: c.reason } : {}), baseUrl: c.provider.baseUrl, model: c.provider.model } };
+  };
   const manager = new RunManager({ runsDir, lock, store, providerFor, scheduler, providers });
   const benchService = new BenchService(store, scheduler);
 
@@ -167,6 +195,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     res.end(text);
   }
 
+  const SETUP_WRITE_MSG = 'Could not write settings. Check that the data folder is writable.';
+  function writeAtomic(dir: string, tmp: string, target: string, text: string): void {
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(tmp, text);
+      renameSync(tmp, target);
+    } catch {
+      try { unlinkSync(tmp); } catch { /* nothing to clean */ }
+      throw new HttpError(500, 'setup_write_failed', SETUP_WRITE_MSG);
+    }
+  }
+
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const method = req.method ?? 'GET';
     const path = url.pathname;
@@ -174,14 +214,42 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const seg = path.split('/').filter(Boolean); // ['api', ...]
 
     if (path === '/api/status' && method === 'GET') {
-      let provider: unknown;
-      try {
-        const l = loadProvider();
-        provider = { baseUrl: l.config.baseUrl, model: l.config.model, source: l.source, file: l.file };
-      } catch (e) {
-        provider = { error: e instanceof ConfigError ? e.message : 'provider config unavailable' };
-      }
+      const c = inspect();
+      const provider = c.state === 'malformed'
+        ? { error: c.reason ?? 'provider config unavailable', state: c.state, source: c.source, file: c.file, baseUrl: c.provider.baseUrl, model: c.provider.model }
+        : { baseUrl: c.provider.baseUrl, model: c.provider.model, source: c.source, file: c.file, state: c.state };
       return sendJson(res, 200, { name: 'blackwall-lab', version: ENGINE_VERSION, scenario: 'First Contact', provider });
+    }
+    if (path === '/api/setup' && method === 'GET') return sendJson(res, 200, setupBody());
+    if (path === '/api/setup/provider' && method === 'POST') {
+      const b = parse(z.strictObject({ baseUrl: z.string().min(1).max(500), model: z.string().min(1).max(200) }), body);
+      try { new URL(b.baseUrl); } catch { throw new HttpError(400, 'invalid_body', 'baseUrl: not a valid URL'); }
+      try { assertLoopbackUrl(b.baseUrl); } catch (e) { throw new HttpError(400, 'not_loopback', (e as Error).message); }
+      const health = fileHealth();
+      if (health.state === 'malformed') throw new HttpError(409, 'config_malformed', 'config/local.json is malformed; repair it first');
+      const base = health.state === 'ok' ? health.provider : DEFAULT_PROVIDER_CONFIG;
+      const target = join(configDir, 'local.json');
+      const tmp = join(configDir, `local.json.tmp-${process.pid}-${randomBytes(4).toString('hex')}`);
+      writeAtomic(configDir, tmp, target, JSON.stringify({ provider: { ...base, baseUrl: b.baseUrl.trim().replace(/\/+$/, ''), model: b.model } }, null, 2) + '\n');
+      return sendJson(res, 200, setupBody());
+    }
+    if (path === '/api/setup/repair' && method === 'POST') {
+      parse(emptyBody, body);
+      const h = fileHealth();
+      if (h.state !== 'malformed' || h.source !== 'local') throw new HttpError(409, 'not_malformed');
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+      let name = `local.json.broken-${stamp}`;
+      for (let n = 2; existsSync(join(configDir, name)); n++) name = `local.json.broken-${stamp}-${n}`;
+      try { renameSync(join(configDir, 'local.json'), join(configDir, name)); } catch { throw new HttpError(500, 'setup_write_failed', SETUP_WRITE_MSG); }
+      return sendJson(res, 200, { backup: name, setup: setupBody() });
+    }
+    if (path === '/api/setup/complete' && method === 'POST') {
+      const b = parse(z.strictObject({ mode: z.enum(SETUP_MODES) }), body);
+      const tmp = `${setupFile}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+      writeAtomic(dirname(setupFile), tmp, setupFile, JSON.stringify({ completed: true, mode: b.mode, at: new Date().toISOString() }) + '\n');
+      return sendJson(res, 200, setupBody());
     }
     if (path === '/api/provider/test' && method === 'POST') {
       const b = parse(testBody, body);
@@ -477,16 +545,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     await listen(0);
   }
   port = (server.address() as AddressInfo).port;
-  return {
-    server, port, url: `http://127.0.0.1:${port}/`, token,
-    close: async () => {
-      manager.stopAll();
-      await benchService.shutdown();
-      await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
-      await mock?.close();
-      store.close();
-    },
-  };
+  let closing: Promise<void> | null = null;
+  const close = (): Promise<void> => (closing ??= (async () => {
+    manager.stopAll(); // emergency stop: aborts in-flight inference, late results are discarded
+    await benchService.shutdown(); // aborts in-process bench runners, releases their leases
+    await new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); });
+    await mock?.close();
+    store.close();
+  })());
+  return { server, port, url: `http://127.0.0.1:${port}/`, token, close };
 }
 
 export { SESSION_HEADER };

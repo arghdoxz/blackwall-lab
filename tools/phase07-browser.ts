@@ -76,7 +76,7 @@ try {
   browser = await launchBrowser(process.cwd());
   console.log('Chrome connected to the phase 07 test.');
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
-  await browser.send('Page.navigate', { url: `${server.url}#/research` });
+  await browser.send('Page.navigate', { url: `${server.url}?nowizard#/research` });
   await until(`${node('[data-testid="research-page"]')}?.offsetWidth && !!${node('[data-testid="preset-select"] option')}`, 'research page');
   await browser.evaluate(`document.documentElement.dataset.theme = 'dark'`);
   assert.equal(await browser.evaluate(`document.querySelector('.rail a[aria-current="page"]')?.textContent`), 'Research');

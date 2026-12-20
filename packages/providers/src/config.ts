@@ -39,36 +39,108 @@ export function assertLoopbackUrl(raw: string): URL {
   return u;
 }
 
-export function defaultConfigDir(): string {
+/** Built-in provider defaults; identical to config/local.example.json (guarded by a test). Used when no config file exists. */
+export const DEFAULT_PROVIDER_CONFIG: ProviderConfig = {
+  kind: 'openai-compatible',
+  baseUrl: 'http://127.0.0.1:8080/v1',
+  model: 'qwen4-35b-a3b-ud-iq2_xs',
+  timeoutMs: 120000,
+  maxTokens: 200,
+  temperature: 0.2,
+  reasoningEffort: 'none',
+  maxRetries: 1,
+};
+
+/** Precedence: BLACKWALL_CONFIG_DIR, then ${BLACKWALL_HOME}/config, then the repo's config/ folder. */
+export function defaultConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.BLACKWALL_CONFIG_DIR) return env.BLACKWALL_CONFIG_DIR;
+  if (env.BLACKWALL_HOME) return join(env.BLACKWALL_HOME, 'config');
   return fileURLToPath(new URL('../../../config/', import.meta.url));
 }
 
 export interface LoadedConfig {
   provider: ProviderConfig;
-  source: 'local' | 'example';
+  source: 'local' | 'example' | 'builtin';
   file: string;
 }
 
-/** Precedence for baseUrl: explicit override > BLACKWALL_PROVIDER_URL > config file. */
-export function loadConfig(opts: { configDir?: string; env?: NodeJS.ProcessEnv; providerUrl?: string } = {}): LoadedConfig {
-  const dir = opts.configDir ?? defaultConfigDir();
+export interface ConfigInspection {
+  state: 'ok' | 'default' | 'malformed';
+  source: 'local' | 'example' | 'builtin';
+  /** Relative label, never an absolute path. */
+  file: string;
+  reason?: string;
+  /** Effective provider (the defaults when malformed, so a UI can display something). */
+  provider: ProviderConfig;
+}
+
+/** Removes absolute paths (Windows or POSIX) and caps the length so messages are safe to show and export. */
+export function stripPaths(message: string, dir?: string): string {
+  let m = message;
+  if (dir) for (const v of new Set([dir, dir.replace(/\\/g, '/')])) if (v.length > 3) m = m.split(v).join('<dir>');
+  m = m.replace(/[A-Za-z]:[\\/][^\s'"]*/g, '<path>').replace(/(^|[\s'"(])\/(?:[\w.~-]+\/)+[\w.~-]*/g, '$1<path>');
+  return m.slice(0, 200);
+}
+
+const LABELS = { local: 'config/local.json', example: 'config/local.example.json', builtin: 'built-in defaults' } as const;
+
+function applyOverride(provider: ProviderConfig, opts: { env?: NodeJS.ProcessEnv; providerUrl?: string }): ProviderConfig {
+  const p = { ...provider };
+  const override = opts.providerUrl ?? (opts.env ?? process.env).BLACKWALL_PROVIDER_URL;
+  if (override) p.baseUrl = override;
+  assertLoopbackUrl(p.baseUrl);
+  p.baseUrl = p.baseUrl.replace(/\/+$/, '');
+  return p;
+}
+
+interface Read { source: 'local' | 'example' | 'builtin'; file: string; provider: ProviderConfig }
+
+/** Reads and validates the config file; throws a path-free ConfigError when it is unusable. */
+function readConfig(dir: string): Read {
   const local = join(dir, 'local.json');
   const example = join(dir, 'local.example.json');
-  const file = existsSync(local) ? local : example;
-  if (!existsSync(file)) throw new ConfigError(`No provider config found (looked for ${local} and ${example}).`);
-  let raw: { provider?: unknown };
+  const source = existsSync(local) ? 'local' : existsSync(example) ? 'example' : 'builtin';
+  const label = LABELS[source];
+  if (source === 'builtin') return { source, file: label, provider: { ...DEFAULT_PROVIDER_CONFIG } };
+  let raw: { provider?: unknown } | null;
   try {
-    raw = JSON.parse(readFileSync(file, 'utf8'));
+    raw = JSON.parse(readFileSync(source === 'local' ? local : example, 'utf8')) as { provider?: unknown } | null;
   } catch (e) {
-    throw new ConfigError(`Cannot parse ${file}: ${(e as Error).message}`);
+    throw new ConfigError(`${label} is not valid JSON (${stripPaths((e as Error).message, dir)})`);
   }
-  const parsed = providerConfigSchema.safeParse(raw.provider);
-  if (!parsed.success) throw new ConfigError(`Invalid provider config in ${file}: ${parsed.error.issues[0]?.message} (${parsed.error.issues[0]?.path.join('.')})`);
-  const provider = { ...parsed.data };
-  const envUrl = (opts.env ?? process.env).BLACKWALL_PROVIDER_URL;
-  const override = opts.providerUrl ?? envUrl;
-  if (override) provider.baseUrl = override;
-  assertLoopbackUrl(provider.baseUrl);
-  provider.baseUrl = provider.baseUrl.replace(/\/+$/, '');
-  return { provider, source: file === local ? 'local' : 'example', file: file === local ? 'config/local.json' : 'config/local.example.json' };
+  const parsed = providerConfigSchema.safeParse(raw?.provider);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new ConfigError(`${label} is invalid: ${issue?.message ?? 'bad provider block'} (${issue?.path.join('.') || 'provider'})`);
+  }
+  try {
+    assertLoopbackUrl(parsed.data.baseUrl);
+  } catch (e) {
+    throw new ConfigError(`${label}: ${(e as Error).message}`);
+  }
+  return { source, file: label, provider: parsed.data };
+}
+
+/** Precedence for baseUrl: explicit override > BLACKWALL_PROVIDER_URL > config file. Malformed files throw a path-free ConfigError. */
+export function loadConfig(opts: { configDir?: string; env?: NodeJS.ProcessEnv; providerUrl?: string } = {}): LoadedConfig {
+  const dir = opts.configDir ?? defaultConfigDir(opts.env);
+  const r = readConfig(dir);
+  return { provider: applyOverride(r.provider, opts), source: r.source, file: r.file };
+}
+
+/** Never throws: reports whether the config is usable, a default, or malformed (with a path-free reason). */
+export function inspectConfig(opts: { configDir?: string; env?: NodeJS.ProcessEnv; providerUrl?: string } = {}): ConfigInspection {
+  const dir = opts.configDir ?? defaultConfigDir(opts.env);
+  let r: Read;
+  try {
+    r = readConfig(dir);
+  } catch (e) {
+    const source = existsSync(join(dir, 'local.json')) ? 'local' : 'example';
+    return { state: 'malformed', source, file: LABELS[source], reason: stripPaths((e as Error).message, dir), provider: { ...DEFAULT_PROVIDER_CONFIG } };
+  }
+  try {
+    return { state: r.source === 'local' ? 'ok' : 'default', source: r.source, file: r.file, provider: applyOverride(r.provider, opts) };
+  } catch (e) {
+    return { state: 'malformed', source: r.source, file: r.file, reason: stripPaths(`provider URL override: ${(e as Error).message}`, dir), provider: { ...DEFAULT_PROVIDER_CONFIG } };
+  }
 }

@@ -1,6 +1,6 @@
 # Current project state
 
-**Phase 07 (Research bench) passed its gate on 2026-12-20. Phase 08, Windows release, is next.** `docs/verification.md` (Phase 07) has the commands, evidence, skips and limitations. `docs/phase07-plan.md` is the approved design.
+**Phase 08 (Windows release) passed its automated gate on 2026-12-20. All eight phases are done.** The 0.1.0 release is **provisional and unsigned** until the unverified platform tests in `docs/release.md` pass. Commands, evidence and skips are in `docs/verification.md` (Phase 08). The approved design is `docs/phase08-plan.md`. The private GitHub repo `blackwall-lab` is the `origin` remote.
 
 | Phase | Status |
 |---|---|
@@ -12,7 +12,7 @@
 | 06 Cinematic 3D | Done. Shared 2D/3D selection and replay, scoped animated terrarium, fallback and graphics controls verified in Chrome. |
 | 06B Terrarium overhaul | Done. Desktop workspace, distinct Operator and Spectator modes, story narration, guardian reactions, director, and Setup and Results pages. Verified by `test:visual` (96 pass, 0 fail; skips are unit-covered or recording-only). |
 | 07 Research bench | Done. `score/1` composite score, version registry, paired fixed-trace seed sweeps, cumulative budgets, crash-safe SQLite queue with stop/resume, held-out splits, byte-reproducible JSON/CSV/HTML reports with SVG charts, CLI `bench` and a web Research page. Gate: `test:bench` 9 pass, 1 skip; `test:research` passed; one bounded live Basalt smoke (2 calls). |
-| 08 Windows release | Pending. |
+| 08 Windows release | Done (provisional release). Delivered: relocatable paths, malformed-config recovery, setup API and first-run wizard, Electron 45 portable zip (sandboxed, three IPC calls), manifest and distribution scan, START-LAB flags, README and release docs. Gate: `test:release` 14/14, 293 tests, all earlier gates green, one live Basalt provider test. |
 
 ## Environment change (Phase 02)
 - **Node:** upgraded with the user's authorisation from 24.12.0 to **26.15.1** (`winget install OpenJS.NodeJS.LTS`), with npm 11.21.3. This was needed for `--permission` network denial (`--allow-net`) in the isolation fixture.
@@ -80,6 +80,23 @@ tools/bench-org.ts  size/time/prompt benchmark
 - Reports: `report.json`, `results.csv` (formula-injection guard), `summary.html` (CSP, inline SVG, no scripts). Regeneration is byte-identical; history includes only complete experiments with the same preset, org, scenario, seeds, settings and version registry created no later than the reported one. Failed-job error text is path-sanitised.
 - Routes: `GET /api/bench/presets`; `GET|POST /api/bench/experiments`; `GET /api/bench/experiments/:id`; `POST …/:id/start` (202; 409 already_running, lease_held, already_complete) and `…/:id/stop`; `GET …/:id/report.json|csv|html`; `GET /api/runs/:id/score?view=observer` (403 for the defender view, 409 when the run is not complete).
 
+**Phase 08 contracts**
+- **Paths** (`apps/server/src/paths.ts`, `packages/providers/src/config.ts` `defaultConfigDir`): an explicit option wins, then the specific env var, then `${BLACKWALL_HOME}/<name>`, then the repo default. The variables are `BLACKWALL_HOME`, `_DATA_DIR`, `_CONFIG_DIR`, `_RUNS_DIR`, `_EXPERIMENTS_DIR`, `_REPORTS_DIR` and `_WEB_DIST` (the last ignores HOME). `BLACKWALL_RELEASE` labels `gitCommit` when there is no `.git`. `BLACKWALL_FIXTURE_CHILD` overrides the fixture child path.
+- **Config:** `inspectConfig` never throws and returns state `ok`, `default` or `malformed`, with a path-free reason. Built-in `DEFAULT_PROVIDER_CONFIG` applies when no file exists. A malformed `local.json` still refuses live and mock provider calls with 400 `provider_config`.
+- **Routes:**
+  - `GET /api/setup`
+  - `POST /api/setup/provider`: loopback only; keeps the other fields of a valid config; 409 `config_malformed`.
+  - `POST /api/setup/repair`: renames to `local.json.broken-<UTC>`; 409 `not_malformed`.
+  - `POST /api/setup/complete`: writes `<data>/setup.json`.
+  - Write failures return 500 `setup_write_failed`.
+- **Web wizard:** `#/welcome` (`apps/web/src/pages/WelcomeWizard.tsx`) redirects automatically once per load when setup is not complete. Automation opts out with `?nowizard` or `localStorage['blackwall-wizard-dismissed']='1'`. All browser gates use `?nowizard`.
+- **Desktop app:**
+  - Sources are `apps/desktop/src/{main.ts,preload.cts}`, built to `dist-app/desktop/`. The server bundle is `dist-app/server/server.mjs`, made by `tools/build-server.ts`.
+  - The data folder is `%APPDATA%\Blackwall Lab`. The test hook `BLACKWALL_USER_DATA_DIR` sets it.
+  - The bridge `window.blackwallDesktop` exposes only `getInfo`, `openDataFolder` and `quit`.
+  - `close()` is idempotent: it stops runs, then the bench, the HTTP server and the mock, then checkpoints the WAL and closes the store.
+- **Packaging:** `tools/package-win.ts` builds from a positive allowlist and runs `tools/dist-scan.ts`; a failed scan deletes the artifacts. `npm ci` does **not** download Electron's binary under this npm's allowScripts policy, so `package:win` runs `node node_modules/electron/install.js` itself.
+
 ## Commands
 - **Setup and start:** `START-LAB.bat`. Without it, run `npm ci`, then `npm run build`, then `npm start` (http://127.0.0.1:5317/).
 - **Tests:** `npm.cmd test`, `npm.cmd run build`, then `npm.cmd run test:e2e`. The browser suite uses a disposable Chrome or Edge profile and needs no Basalt. Screenshots and the downloaded test record are under `exports/phase05-browser/`.
@@ -94,7 +111,9 @@ tools/bench-org.ts  size/time/prompt benchmark
 - **Fixture:** `npx blackwall fixture`. Exit code 0 means passed, 2 blocked, 1 failed.
 - **Benchmark:** `npx tsx tools/bench-org.ts`.
 - **Research bench:** `npm.cmd run blackwall -- bench create --preset baseline-20`, then `bench run <id> [--trial N]`, `bench stop <id>`, `bench status <id>`, `bench report <id>`, `bench verify <id> --sample 10`; `score <record.json>`; `versions`. Gates: `npm.cmd run test:bench` and `npm.cmd run test:research`.
-- RUNBOOK.md has the full details.
+- **Release:** `npm.cmd run package:win` writes `release/BlackwallLab-<ver>-win-x64-portable.zip` and `release/RELEASE-MANIFEST.json`. `npm.cmd run test:release` runs the release gate (about 2 minutes; `--no-package`, `--skip-clean-install`, `--keep`); evidence goes to `exports/phase08/`. `npm.cmd run desktop:dev` runs the desktop app against the repo build. `npx tsx tools/dist-scan.ts <folder|zip>` checks an artifact.
+- **Launcher:** `START-LAB.bat [--no-open] [--check] [--repair] [--desktop] [--help]`.
+- RUNBOOK.md has the full details. README.md is the GitHub landing page. `docs/architecture.md`, `docs/troubleshooting.md`, `docs/demo-script.md` and `docs/release.md` are new.
 
 ## Basalt
 - The check was read-only, done in Phase 01. Basalt serves `http://127.0.0.1:8080/v1` with model `qwen4-35b-a3b-ud-iq2_xs`, a single slot and no auth.
@@ -131,13 +150,21 @@ tools/bench-org.ts  size/time/prompt benchmark
   - Pressing Ctrl+C in the .bat triggers cmd's "Terminate batch job" prompt.
   - START-LAB auto-open was exercised (the server ran with `BLACKWALL_OPEN=1` and served the UI), but the default-browser window itself was not observed by automation.
 
+- **Phase 08 release:**
+  - The release is provisional and unsigned, with no installer.
+  - Unverified: a second machine without Node, SmartScreen on a fresh account, Windows 10, a non-admin account, a human double-click and visual check, and the Ctrl+C prompt in cmd.
+  - The isolation fixture is blocked in the desktop app because Electron's Node 24.24 has no `--allow-net`. Browser mode still passes.
+  - The live provider test ran from the CLI, not inside the packaged app.
+  - Release gate check h needed a click retry when it opened the wizard over a running simulation. The cause is not identified.
+  - The manifest records the commit the build started from, and the zip is built from the working tree.
+
 ## Version control
-- The repository is local Git on `main` with no remote. Every session ends with a verified commit. Passed gates are tagged `phase-NN-verified`.
+- The repository is local Git on `main`. Since Phase 08 it has a private GitHub remote `origin` (`blackwall-lab`). Pushing still needs explicit approval each session. Every session ends with a verified commit. Passed gates are tagged `phase-NN-verified`.
 - The commit convention is in docs/version-control.md. Run `npm run git:setup` once per clone.
 
 ## Next exact task
-Start Phase 08 (Windows release) with `brief/PHASES.md` §08 and its prompt. Keep these checks green:
-- `npm.cmd test` (277 tests) and `npm.cmd run build`.
+All phases are implemented. Next: work through the "Provisional until" checklist in `docs/release.md` on real hardware and accounts, record the results in `docs/verification.md`, then drop the provisional label. Optionally run `prompts/AUDIT.txt` for an independent final audit, and attach the zip with `gh release create` if wanted. Keep these checks green:
+- `npm.cmd test` (293 tests), `npm.cmd run build`, `npm.cmd run package:win` and `npm.cmd run test:release` (14 checks).
 - `npm.cmd run test:bench` (9 pass, 1 skip) and `npm.cmd run test:research` (Chrome needs the command sandbox disabled).
 - The First Contact compare: 28/25/68 completed for none/playbook/adaptive at seed 42, hashes 107dfca867a2/f2bb96e9d72f/74bdd157e6e8.
 - The legacy v1 fixture replay; `episodes --seed 41 --count 5 --scenario adaptive-duel --defender adaptive`; `npx blackwall fixture`.

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export const ROUTES = ['sim', 'setup', 'results', 'research', 'saves', 'providers', 'settings'] as const;
+export const ROUTES = ['sim', 'setup', 'results', 'research', 'saves', 'providers', 'settings', 'welcome'] as const;
 export type Route = (typeof ROUTES)[number];
 
 const parse = (): Route => {

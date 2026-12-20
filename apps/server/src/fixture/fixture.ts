@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 export const PROBE_FILE_NAME = 'blackwall-fixture-probe.tmp';
-const CHILD_FILE = fileURLToPath(new URL('./fixture-child.mjs', import.meta.url));
+/** The bundler copies fixture-child.mjs beside the bundle; BLACKWALL_FIXTURE_CHILD overrides the location. */
+const childFile = (): string => process.env.BLACKWALL_FIXTURE_CHILD || fileURLToPath(new URL('./fixture-child.mjs', import.meta.url));
 
 export type ForceMissing = 'net' | 'child' | 'worker';
 export interface FixtureOptions {
@@ -43,7 +44,7 @@ const probeResultSchema = z.strictObject({ checks: z.array(probeCheckSchema) });
 export function fixtureSupport(): { supported: boolean; reason?: string } {
   const flags = process.allowedNodeEnvironmentFlags;
   if (!flags.has('--allow-net')) {
-    return { supported: false, reason: 'runtime cannot deny network (needs --allow-net support)' };
+    return { supported: false, reason: 'this runtime lacks --allow-net; network denial cannot be enforced' };
   }
   if (!flags.has('--permission')) {
     return { supported: false, reason: 'runtime lacks the permission model (--permission)' };
@@ -100,6 +101,7 @@ export async function runFixtureValidation(opts: FixtureOptions = {}): Promise<F
   const support = fixtureSupport();
   if (!support.supported) return blockedReport(support.reason ?? 'unsupported', start);
 
+  const CHILD_FILE = childFile();
   const args = ['--permission', `--allow-fs-read=${CHILD_FILE}`, '--disallow-code-generation-from-strings'];
   const force = opts.forceMissingRestriction;
   if (force === 'net') args.push('--allow-net');
@@ -111,7 +113,7 @@ export async function runFixtureValidation(opts: FixtureOptions = {}): Promise<F
   // so no variable is passed (no secrets, no paths, no PATH).
   const child = spawn(process.execPath, args, {
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    env: {}, windowsHide: true, serialization: 'json', shell: false,
+    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}, windowsHide: true, serialization: 'json', shell: false,
   });
   child.stdout?.resume();
   child.stderr?.resume();
